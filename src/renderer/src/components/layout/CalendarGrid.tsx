@@ -16,7 +16,11 @@ import {
   snapMinutesTo15
 } from '@renderer/utils/dateUtils'
 import { parseQuickTaskInput } from '@renderer/utils/taskParser'
-import { CurrentTimeLine, HOUR_HEIGHT } from '@renderer/components/calendar/CurrentTimeLine'
+import {
+  CurrentTimeGutterPill,
+  CurrentTimeLine,
+  HOUR_HEIGHT
+} from '@renderer/components/calendar/CurrentTimeLine'
 import { TimeBlock } from '@renderer/components/calendar/TimeBlock'
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i)
@@ -137,10 +141,23 @@ export function CalendarGrid(): React.JSX.Element {
   const suppressNextClickRef = useRef(false)
 
   const todayKey = getTodayKey()
+  const [nowMinutes, setNowMinutes] = useState<number>(() => {
+    const now = new Date()
+    return now.getHours() * 60 + now.getMinutes()
+  })
+  useEffect(() => {
+    const update = (): void => {
+      const now = new Date()
+      setNowMinutes(now.getHours() * 60 + now.getMinutes())
+    }
+    const interval = setInterval(update, 15_000)
+    return () => clearInterval(interval)
+  }, [])
   const visibleDays = useMemo(
     () => getCalendarDays(anchorDate, calendarView),
     [anchorDate, calendarView]
   )
+  const todayIndex = visibleDays.findIndex((d) => formatDateKey(d) === todayKey)
   const visibleDayKeys = useMemo(() => visibleDays.map(formatDateKey), [visibleDays])
 
   // Auto-scroll to 07:30 on mount
@@ -524,7 +541,7 @@ export function CalendarGrid(): React.JSX.Element {
         }}
       >
         {/* Time Gutter Spacer */}
-        <div className="w-[62px] shrink-0" />
+        <div className="w-[66px] shrink-0" />
 
         <div
           className="flex-1 grid"
@@ -590,20 +607,27 @@ export function CalendarGrid(): React.JSX.Element {
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden relative">
         <div className="flex relative" style={{ height: `${TOTAL_GRID_HEIGHT}px` }}>
           {/* Left Hour Labels Gutter */}
-          <div className="w-[62px] shrink-0 relative select-none">
-            {HOURS.map((hour) => (
-              <div
-                key={hour}
-                className="absolute right-2.5 text-[11px] font-medium tabular-nums leading-none"
-                style={{
-                  top: `${hour * HOUR_HEIGHT}px`,
-                  transform: hour === 0 ? 'translateY(4px)' : 'translateY(-50%)',
-                  color: 'var(--text-muted)'
-                }}
-              >
-                {formatHourLabel(hour)}
-              </div>
-            ))}
+          <div className="w-[66px] shrink-0 relative select-none">
+            {HOURS.map((hour) => {
+              const hiddenNearNow = todayIndex !== -1 && Math.abs(hour * 60 - nowMinutes) <= 18
+              return (
+                <div
+                  key={hour}
+                  className="absolute right-2.5 text-[11px] font-medium tabular-nums leading-none transition-opacity"
+                  style={{
+                    top: `${hour * HOUR_HEIGHT}px`,
+                    transform: hour === 0 ? 'translateY(4px)' : 'translateY(-50%)',
+                    color: 'var(--text-muted)',
+                    opacity: hiddenNearNow ? 0 : 1
+                  }}
+                >
+                  {formatHourLabel(hour)}
+                </div>
+              )
+            })}
+            {todayIndex !== -1 && (
+              <CurrentTimeGutterPill nowMinutes={nowMinutes} hourHeight={HOUR_HEIGHT} />
+            )}
           </div>
 
           {/* Day Columns Canvas */}
@@ -614,6 +638,21 @@ export function CalendarGrid(): React.JSX.Element {
               gridTemplateColumns: `repeat(${visibleDays.length}, minmax(0, 1fr))`
             }}
           >
+            {/* Subtle connector thread from gutter pill to Today column in Week view */}
+            {todayIndex > 0 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute left-0 z-20"
+                style={{
+                  top: `${(nowMinutes / 60) * HOUR_HEIGHT}px`,
+                  width: `${(todayIndex / visibleDays.length) * 100}%`,
+                  height: '1px',
+                  transform: 'translateY(-50%)',
+                  backgroundColor: 'var(--accent-coral)',
+                  opacity: 0.25
+                }}
+              />
+            )}
             {visibleDays.map((day) => {
               const dateKey = formatDateKey(day)
               const isToday = dateKey === todayKey
@@ -744,7 +783,7 @@ export function CalendarGrid(): React.JSX.Element {
                   )}
 
                   {/* Live Current-Time Line (Today column only) */}
-                  {isToday && <CurrentTimeLine hourHeight={HOUR_HEIGHT} />}
+                  {isToday && <CurrentTimeLine nowMinutes={nowMinutes} hourHeight={HOUR_HEIGHT} />}
                 </div>
               )
             })}

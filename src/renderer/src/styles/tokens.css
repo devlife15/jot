@@ -29,6 +29,7 @@
   --border-strong: #2c2c2c;
   --grid-line: rgba(255, 255, 255, 0.1);
   --grid-line-half: rgba(255, 255, 255, 0.045);
+  --past-hatch-line: rgba(255, 255, 255, 0.045);
   --checkbox-border: rgba(255, 255, 255, 0.36);
   --checkbox-border-hover: rgba(255, 255, 255, 0.7);
   --checkbox-bg: rgba(0, 0, 0, 0.35);
@@ -104,6 +105,7 @@
   --border-strong: #dcdfe6;
   --grid-line: rgba(0, 0, 0, 0.1);
   --grid-line-half: rgba(0, 0, 0, 0.045);
+  --past-hatch-line: rgba(15, 23, 42, 0.05);
   --checkbox-border: #b8b8b8;
   --checkbox-border-hover: #525252;
   --checkbox-bg: #ffffff;
@@ -525,6 +527,13 @@
 
 * {
   box-sizing: border-box;
+}
+
+button:focus,
+button:focus-visible,
+[role='button']:focus,
+[role='button']:focus-visible {
+  outline: none;
 }
 
 html,
