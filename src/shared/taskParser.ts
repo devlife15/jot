@@ -2,9 +2,9 @@ import type { TaskCategory } from './types'
 
 export interface ParsedQuickTask {
   title: string
-  duration_min: number
+  duration_min: number | null
   tag: string | null
-  category: TaskCategory
+  category: TaskCategory | null
 }
 
 const TAG_CATEGORY_MAP: Record<string, TaskCategory> = {
@@ -37,9 +37,9 @@ const TAG_CATEGORY_MAP: Record<string, TaskCategory> = {
 
 export function parseQuickTaskInput(raw: string): ParsedQuickTask {
   let text = raw.trim()
-  let duration_min = 30
+  let duration_min: number | null = null
   let tag: string | null = null
-  let category: TaskCategory = 'mint'
+  let category: TaskCategory | null = null
 
   const tagMatch = text.match(/(?:^|\s)#([a-zA-Z0-9_-]+)/)
   if (tagMatch) {

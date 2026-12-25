@@ -3,15 +3,18 @@ import type {
   AppSettings,
   CalendarViewMode,
   ColorPalette,
+  CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
   FocusSessionState,
   GCalSyncStatus,
   NavSection,
   Note,
+  Project,
   Routine,
   Task,
   ThemeMode,
+  UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
   UpsertNoteInput
@@ -27,6 +30,7 @@ export interface DraggingTaskState {
 interface JotStoreState {
   isLoaded: boolean
   tasks: Task[]
+  projects: Project[]
   routines: Routine[]
   notes: Note[]
   settings: AppSettings
@@ -38,6 +42,7 @@ interface JotStoreState {
   sidebarOpen: boolean
   scratchpadOpen: boolean
   selectedTaskId: string | null
+  selectedProjectId: string | null
   selectedNoteId: string | null
   commandPaletteOpen: boolean
   settingsOpen: boolean
@@ -61,6 +66,7 @@ interface JotStoreState {
   toggleSidebar: () => void
   toggleScratchpad: () => void
   selectTask: (taskId: string | null) => void
+  selectProject: (projectId: string | null) => void
   selectNote: (noteId: string | null) => void
   setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
@@ -87,6 +93,11 @@ interface JotStoreState {
   toggleRoutineActive: (id: string) => Promise<void>
   deleteRoutine: (id: string) => Promise<void>
   reloadRoutines: () => Promise<void>
+
+  // Project IPC actions
+  createProject: (input: CreateProjectInput) => Promise<Project>
+  updateProject: (input: UpdateProjectInput) => Promise<Project>
+  deleteProject: (id: string) => Promise<void>
 
   // Note IPC actions
   ensureDailyNote: (dateKey: string) => Promise<Note>
@@ -156,6 +167,7 @@ function applyThemeToDom(theme: ThemeMode, palette?: ColorPalette): void {
 export const useJotStore = create<JotStoreState>((set, get) => ({
   isLoaded: false,
   tasks: [],
+  projects: [],
   routines: [],
   notes: [],
   settings: DEFAULT_SETTINGS,
@@ -167,6 +179,7 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   sidebarOpen: true,
   scratchpadOpen: true,
   selectedTaskId: null,
+  selectedProjectId: null,
   selectedNoteId: null,
   commandPaletteOpen: false,
   settingsOpen: false,
@@ -177,8 +190,9 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   draggingTask: null,
 
   hydrate: async () => {
-    const [tasks, routines, notes, settings, gcalStatus, focusState] = await Promise.all([
+    const [tasks, projects, routines, notes, settings, gcalStatus, focusState] = await Promise.all([
       window.api.tasks.list(),
+      window.api.projects.list(),
       window.api.routines.list(),
       window.api.notes.list(),
       window.api.settings.getAll(),
@@ -188,15 +202,18 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
     applyThemeToDom(settings.theme, settings.color_palette)
 
     const firstNote = notes.find((n) => n.is_pinned) ?? notes[0] ?? null
+    const firstProject = projects.find((p) => p.status === 'active') ?? projects[0] ?? null
 
     set({
       isLoaded: true,
       tasks,
+      projects,
       routines,
       notes,
       settings,
       gcalStatus,
       focusState,
+      selectedProjectId: get().selectedProjectId ?? firstProject?.id ?? null,
       selectedNoteId: get().selectedNoteId ?? firstNote?.id ?? null
     })
   },
@@ -241,6 +258,7 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   toggleScratchpad: () => set((s) => ({ scratchpadOpen: !s.scratchpadOpen })),
   selectTask: (taskId) => set({ selectedTaskId: taskId }),
+  selectProject: (projectId) => set({ selectedProjectId: projectId }),
   selectNote: (noteId) => set({ selectedNoteId: noteId }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
@@ -363,6 +381,43 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   reloadRoutines: async () => {
     const routines = await window.api.routines.list()
     set({ routines })
+  },
+
+  createProject: async (input) => {
+    const created = await window.api.projects.create(input)
+    set((s) => ({
+      projects: [created, ...s.projects],
+      selectedProjectId: created.id
+    }))
+    get().showToast(`Project "${created.name}" created`)
+    return created
+  },
+
+  updateProject: async (input) => {
+    const updated = await window.api.projects.update(input)
+    set((s) => ({
+      projects: s.projects.map((p) => (p.id === updated.id ? updated : p))
+    }))
+    return updated
+  },
+
+  deleteProject: async (id) => {
+    const existing = get().projects.find((p) => p.id === id)
+    await window.api.projects.delete(id)
+    set((s) => {
+      const remaining = s.projects.filter((p) => p.id !== id)
+      return {
+        projects: remaining,
+        tasks: s.tasks.map((t) => (t.project_id === id ? { ...t, project_id: null } : t)),
+        selectedProjectId:
+          s.selectedProjectId === id
+            ? (remaining.find((p) => p.status === 'active')?.id ?? remaining[0]?.id ?? null)
+            : s.selectedProjectId
+      }
+    })
+    if (existing) {
+      get().showToast(`Deleted project "${existing.name}"`)
+    }
   },
 
   ensureDailyNote: async (dateKey) => {

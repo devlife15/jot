@@ -287,7 +287,7 @@ function checkUpcomingBlocks(): void {
 
       const notif = new Notification({
         title: 'Starting in 5 minutes',
-        body: `${task.title} · ${formatTime12h(task.scheduled_start)} (${task.duration_min}m)`
+        body: `${task.title} · ${formatTime12h(task.scheduled_start)}${task.duration_min ? ` (${task.duration_min}m)` : ''}`
       })
       notif.on('click', showMainWindow)
       notif.show()

@@ -12,6 +12,7 @@ interface TaskRowProps {
 
 export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.JSX.Element {
   const selectedTaskId = useJotStore((s) => s.selectedTaskId)
+  const projects = useJotStore((s) => s.projects)
   const selectTask = useJotStore((s) => s.selectTask)
   const toggleTaskStatus = useJotStore((s) => s.toggleTaskStatus)
   const updateTask = useJotStore((s) => s.updateTask)
@@ -23,9 +24,21 @@ export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.
 
   const isSelected = selectedTaskId === task.id
   const isDone = task.status === 'done'
-  const categoryColor = CATEGORY_META[task.category]?.color ?? '#14B8A6'
+  const categoryColor = task.category ? (CATEGORY_META[task.category]?.color ?? '#14B8A6') : null
+  const linkedProject = task.project_id
+    ? (projects.find((p) => p.id === task.project_id) ?? null)
+    : null
   const completedSubtasks = task.subtasks.filter((st) => st.done).length
   const totalSubtasks = task.subtasks.length
+  const hasMetadata = Boolean(
+    task.duration_min ||
+    task.tag ||
+    task.category ||
+    linkedProject ||
+    task.scheduled_start ||
+    totalSubtasks > 0 ||
+    task.routine_id
+  )
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0) return
@@ -111,80 +124,106 @@ export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.
           <HandDrawnStrike text={task.title} checked={isDone} />
         </div>
 
-        {/* Metadata Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-          {/* Duration Pill */}
-          <span
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              color: 'var(--text-secondary)',
-              border: '1px solid var(--border-subtle)'
-            }}
-          >
-            <Clock size={10} strokeWidth={2} />
-            {formatDuration(task.duration_min)}
-          </span>
+        {/* Metadata Pills (only shown when explicitly set) */}
+        {hasMetadata && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+            {/* Duration Pill */}
+            {task.duration_min !== null && (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-subtle)'
+                }}
+              >
+                <Clock size={10} strokeWidth={2} />
+                {formatDuration(task.duration_min)}
+              </span>
+            )}
 
-          {/* Category / Tag Pill */}
-          <span
-            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              color: 'var(--text-secondary)',
-              border: '1px solid var(--border-subtle)'
-            }}
-          >
-            <span
-              className="w-1.5 h-1.5 rounded-full shrink-0"
-              style={{ backgroundColor: categoryColor }}
-            />
-            {task.tag ? `#${task.tag}` : CATEGORY_META[task.category].shortLabel}
-          </span>
+            {/* Category / Tag Pill */}
+            {(task.tag || task.category) && (
+              <span
+                className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-subtle)'
+                }}
+              >
+                {categoryColor && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: categoryColor }}
+                  />
+                )}
+                {task.tag ? `#${task.tag}` : CATEGORY_META[task.category!].shortLabel}
+              </span>
+            )}
 
-          {/* Scheduled Time Pill */}
-          {task.scheduled_start && (
-            <span
-              className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums"
-              style={{
-                backgroundColor: 'var(--accent-coral-soft)',
-                color: 'var(--accent-coral)'
-              }}
-            >
-              {formatTimeShort(task.scheduled_start)}
-            </span>
-          )}
+            {/* Project Badge */}
+            {linkedProject && (
+              <span
+                className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium max-w-[130px]"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-subtle)'
+                }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: linkedProject.color }}
+                />
+                <span className="truncate">{linkedProject.name}</span>
+              </span>
+            )}
 
-          {/* Subtasks Pill */}
-          {totalSubtasks > 0 && (
-            <span
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                color: 'var(--text-secondary)',
-                border: '1px solid var(--border-subtle)'
-              }}
-            >
-              <CheckSquare size={10} />
-              {completedSubtasks}/{totalSubtasks}
-            </span>
-          )}
+            {/* Scheduled Time Pill */}
+            {task.scheduled_start && (
+              <span
+                className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums"
+                style={{
+                  backgroundColor: 'var(--accent-coral-soft)',
+                  color: 'var(--accent-coral)'
+                }}
+              >
+                {formatTimeShort(task.scheduled_start)}
+              </span>
+            )}
 
-          {/* Routine Indicator */}
-          {task.routine_id && (
-            <span
-              title="Repeating routine"
-              className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px]"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                color: 'var(--text-muted)',
-                border: '1px solid var(--border-subtle)'
-              }}
-            >
-              <Repeat size={10} strokeWidth={2.1} />
-            </span>
-          )}
-        </div>
+            {/* Subtasks Pill */}
+            {totalSubtasks > 0 && (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-subtle)'
+                }}
+              >
+                <CheckSquare size={10} />
+                {completedSubtasks}/{totalSubtasks}
+              </span>
+            )}
+
+            {/* Routine Indicator */}
+            {task.routine_id && (
+              <span
+                title="Repeating routine"
+                className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px]"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-muted)',
+                  border: '1px solid var(--border-subtle)'
+                }}
+              >
+                <Repeat size={10} strokeWidth={2.1} />
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Hover Right Controls */}

@@ -170,14 +170,16 @@ export function QuickCaptureModal(): React.JSX.Element {
           </div>
 
           <div className="flex items-center gap-1.5">
-            {parsedPreview && (parsedPreview.tag || parsedPreview.duration_min !== 30) ? (
+            {parsedPreview && (parsedPreview.tag || parsedPreview.duration_min !== null) ? (
               <>
-                <span
-                  className="px-1.5 py-0.5 rounded tabular-nums font-medium"
-                  style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
-                >
-                  {formatDuration(parsedPreview.duration_min)}
-                </span>
+                {parsedPreview.duration_min !== null && (
+                  <span
+                    className="px-1.5 py-0.5 rounded tabular-nums font-medium"
+                    style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
+                  >
+                    {formatDuration(parsedPreview.duration_min)}
+                  </span>
+                )}
                 {parsedPreview.tag && (
                   <span
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium"
@@ -185,7 +187,9 @@ export function QuickCaptureModal(): React.JSX.Element {
                   >
                     <span
                       className="w-1.5 h-1.5 rounded-full"
-                      style={{ backgroundColor: CATEGORY_META[parsedPreview.category].color }}
+                      style={{
+                        backgroundColor: CATEGORY_META[parsedPreview.category ?? 'mint'].color
+                      }}
                     />
                     #{parsedPreview.tag}
                   </span>

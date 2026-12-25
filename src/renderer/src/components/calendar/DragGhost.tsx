@@ -7,7 +7,8 @@ export function DragGhost(): React.JSX.Element | null {
   if (!draggingTask) return null
 
   const { task, pointerX, pointerY } = draggingTask
-  const bgColor = `var(--block-${task.category}-bg)`
+  const blockCategory = task.category ?? 'mint'
+  const bgColor = `var(--block-${blockCategory}-bg)`
 
   return (
     <div
@@ -29,7 +30,7 @@ export function DragGhost(): React.JSX.Element | null {
         style={{ color: 'var(--text-secondary)' }}
       >
         <Clock size={10} />
-        {formatDuration(task.duration_min)}
+        {formatDuration(task.duration_min ?? 30)}
       </span>
     </div>
   )

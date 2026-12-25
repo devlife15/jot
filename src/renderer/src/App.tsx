@@ -10,6 +10,7 @@ import { Toast } from '@renderer/components/layout/Toast'
 import { NotesView } from '@renderer/components/notes/NotesView'
 import { DeskpadCalendar } from '@renderer/components/calendar/DeskpadCalendar'
 import { WeeklyPlanner } from '@renderer/components/planner/WeeklyPlanner'
+import { ProjectsView } from '@renderer/components/projects/ProjectsView'
 import { RoutinesView } from '@renderer/components/routines/RoutinesView'
 import { CommandPalette } from '@renderer/components/command/CommandPalette'
 import { DragGhost } from '@renderer/components/calendar/DragGhost'
@@ -132,6 +133,7 @@ export default function App(): React.JSX.Element {
           state.activeNav === 'notes' ||
           state.activeNav === 'calendar' ||
           state.activeNav === 'planner' ||
+          state.activeNav === 'projects' ||
           state.activeNav === 'routines' ||
           state.activeNav === 'overdue'
         ) {
@@ -177,6 +179,8 @@ export default function App(): React.JSX.Element {
         <DeskpadCalendar />
       ) : activeNav === 'planner' ? (
         <WeeklyPlanner />
+      ) : activeNav === 'projects' ? (
+        <ProjectsView />
       ) : activeNav === 'routines' ? (
         <RoutinesView />
       ) : (

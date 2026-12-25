@@ -55,7 +55,8 @@ function computeOverlapLayout(tasks: Task[]): PositionedBlock[] {
       const startMinutes = minutesFromMidnight(task.scheduled_start as string)
       const endMinutes = Math.max(
         startMinutes + 15,
-        minutesFromMidnight(task.scheduled_end as string) || startMinutes + task.duration_min
+        minutesFromMidnight(task.scheduled_end as string) ||
+          startMinutes + (task.duration_min ?? 30)
       )
       const durationMin = Math.max(15, endMinutes - startMinutes)
       return { task, startMinutes, endMinutes, durationMin }
@@ -219,10 +220,10 @@ export function CalendarGrid(): React.JSX.Element {
         setPreviewSlot({
           taskId: draggingTask.task.id,
           title: draggingTask.task.title,
-          category: draggingTask.task.category,
+          category: draggingTask.task.category ?? 'mint',
           dateKey: hit.dateKey,
           startMinutes: hit.startMinutes,
-          durationMin: draggingTask.task.duration_min
+          durationMin: draggingTask.task.duration_min ?? 30
         })
       } else {
         setPreviewSlot(null)
@@ -236,7 +237,7 @@ export function CalendarGrid(): React.JSX.Element {
         const range = createScheduledRange(
           hit.dateKey,
           hit.startMinutes,
-          draggingTask.task.duration_min
+          draggingTask.task.duration_min ?? 30
         )
         void updateTask({
           id: draggingTask.task.id,
@@ -425,7 +426,7 @@ export function CalendarGrid(): React.JSX.Element {
     const range = createScheduledRange(
       quickCreate.dateKey,
       quickCreate.startMinutes,
-      parsed.duration_min
+      parsed.duration_min ?? 30
     )
     void createTask({
       title: parsed.title,

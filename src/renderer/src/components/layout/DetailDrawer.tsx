@@ -4,6 +4,7 @@ import {
   CalendarOff,
   Check,
   Clock,
+  FolderKanban,
   Hash,
   Loader2,
   Pause,
@@ -39,7 +40,7 @@ import { MarkdownEditor } from '@renderer/components/notes/MarkdownEditor'
 const DURATION_PRESETS = [15, 30, 45, 60, 90, 120]
 const CATEGORIES: TaskCategory[] = ['mint', 'lavender', 'sky', 'amber', 'rose']
 
-type ActivePopover = 'date' | 'time' | 'category' | 'repeat' | null
+type ActivePopover = 'date' | 'time' | 'category' | 'project' | 'repeat' | null
 
 export function DetailDrawer(): React.JSX.Element | null {
   const selectedTaskId = useJotStore((s) => s.selectedTaskId)
@@ -51,8 +52,10 @@ export function DetailDrawer(): React.JSX.Element | null {
 
 function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
   const notes = useJotStore((s) => s.notes)
+  const projects = useJotStore((s) => s.projects)
   const routines = useJotStore((s) => s.routines)
   const selectTask = useJotStore((s) => s.selectTask)
+  const selectProject = useJotStore((s) => s.selectProject)
   const setActiveNav = useJotStore((s) => s.setActiveNav)
   const updateTask = useJotStore((s) => s.updateTask)
   const toggleTaskStatus = useJotStore((s) => s.toggleTaskStatus)
@@ -64,6 +67,9 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
   const toggleRoutineActive = useJotStore((s) => s.toggleRoutineActive)
 
   const taskNote = notes.find((n) => n.kind === 'task' && n.task_id === task.id) ?? null
+  const linkedProject = task.project_id
+    ? (projects.find((p) => p.id === task.project_id) ?? null)
+    : null
   const linkedRoutine = task.routine_id
     ? (routines.find((r) => r.id === task.routine_id) ?? null)
     : null
@@ -107,7 +113,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
   const isDone = task.status === 'done'
   const todayKey = getTodayKey()
   const scheduledTimeValue = task.scheduled_start ? formatTimeInputValue(task.scheduled_start) : ''
-  const categoryMeta = CATEGORY_META[task.category]
+  const categoryMeta = task.category ? CATEGORY_META[task.category] : null
 
   const commitTitle = (): void => {
     const trimmed = titleDraft.trim()
@@ -142,7 +148,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     const [hh, mm] = timeStr.split(':').map(Number)
     if (Number.isNaN(hh) || Number.isNaN(mm)) return
     const dateKey = task.due_date ?? todayKey
-    const range = createScheduledRange(dateKey, hh * 60 + mm, task.duration_min)
+    const range = createScheduledRange(dateKey, hh * 60 + mm, task.duration_min ?? 30)
     void updateTask({
       id: task.id,
       due_date: dateKey,
@@ -163,7 +169,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     const nextDate = dateStr || null
     if (nextDate && task.scheduled_start) {
       const startMin = minutesFromMidnight(task.scheduled_start)
-      const range = createScheduledRange(nextDate, startMin, task.duration_min)
+      const range = createScheduledRange(nextDate, startMin, task.duration_min ?? 30)
       void updateTask({ id: task.id, due_date: nextDate, ...range })
     } else {
       void updateTask({ id: task.id, due_date: nextDate })
@@ -206,9 +212,9 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
   const handleMakeRoutine = async (recurrenceType: RecurrenceType): Promise<void> => {
     await createRoutine({
       title: task.title,
-      category: task.category,
+      category: task.category ?? 'mint',
       tag: task.tag,
-      duration_min: task.duration_min,
+      duration_min: task.duration_min ?? 30,
       default_start_time: task.scheduled_start ? formatTimeInputValue(task.scheduled_start) : null,
       subtasks: task.subtasks.map((st) => st.title),
       recurrence_type: recurrenceType,
@@ -239,8 +245,10 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
   }
 
   const timeChipLabel = task.scheduled_start
-    ? `${formatTimeShort(task.scheduled_start)} · ${formatDuration(task.duration_min)}`
-    : formatDuration(task.duration_min)
+    ? `${formatTimeShort(task.scheduled_start)} · ${formatDuration(task.duration_min ?? 30)}`
+    : task.duration_min !== null
+      ? formatDuration(task.duration_min)
+      : 'Time'
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end pointer-events-none">
@@ -283,10 +291,10 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                     void startFocus({
                       taskId: task.id,
                       title: task.title,
-                      durationMin: task.duration_min
+                      durationMin: task.duration_min ?? 25
                     })
                   }
-                  title={`Start ${formatDuration(task.duration_min)} focus session`}
+                  title={`Start ${formatDuration(task.duration_min ?? 25)} focus session`}
                   className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--accent-coral-soft)] hover:text-[var(--accent-coral)]"
                   style={{ color: 'var(--text-muted)' }}
                 >
@@ -382,7 +390,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
             ) : (
               <>
                 {/* Date Pill */}
-                <div className="relative">
+                <div>
                   <button
                     type="button"
                     onClick={() => setOpenPopover((p) => (p === 'date' ? null : 'date'))}
@@ -399,7 +407,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
 
                   {openPopover === 'date' && (
                     <div
-                      className="absolute left-0 top-full mt-1.5 z-50 w-[210px] rounded-xl p-2 space-y-1 animate-modal-in"
+                      className="absolute left-7 top-full mt-1.5 z-50 w-[210px] rounded-xl p-2 space-y-1 animate-modal-in"
                       style={{
                         backgroundColor: 'var(--bg-elevated)',
                         border: '1px solid var(--border-strong)',
@@ -461,7 +469,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                 </div>
 
                 {/* Time & Duration Pill */}
-                <div className="relative">
+                <div>
                   <button
                     type="button"
                     onClick={() => setOpenPopover((p) => (p === 'time' ? null : 'time'))}
@@ -482,7 +490,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
 
                   {openPopover === 'time' && (
                     <div
-                      className="absolute left-0 top-full mt-1.5 z-50 w-[236px] rounded-xl p-3 space-y-3 animate-modal-in"
+                      className="absolute left-7 top-full mt-1.5 z-50 w-[236px] rounded-xl p-3 space-y-3 animate-modal-in"
                       style={{
                         backgroundColor: 'var(--bg-elevated)',
                         border: '1px solid var(--border-strong)',
@@ -524,11 +532,23 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                       </div>
 
                       <div>
-                        <div
-                          className="text-[11px] font-medium mb-1.5"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          Duration
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span
+                            className="text-[11px] font-medium"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            Duration
+                          </span>
+                          {!task.scheduled_start && task.duration_min !== null && (
+                            <button
+                              type="button"
+                              onClick={() => void updateTask({ id: task.id, duration_min: null })}
+                              className="text-[11px] font-medium cursor-pointer hover:underline"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              Clear
+                            </button>
+                          )}
                         </div>
                         <div className="grid grid-cols-3 gap-1">
                           {DURATION_PRESETS.map((mins) => {
@@ -557,7 +577,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                 </div>
 
                 {/* Category Pill */}
-                <div className="relative">
+                <div>
                   <button
                     type="button"
                     onClick={() => setOpenPopover((p) => (p === 'category' ? null : 'category'))}
@@ -565,19 +585,21 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                     style={{
                       backgroundColor:
                         openPopover === 'category' ? 'var(--bg-active)' : 'var(--bg-elevated)',
-                      color: 'var(--text-secondary)'
+                      color: categoryMeta ? 'var(--text-secondary)' : 'var(--text-muted)'
                     }}
                   >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: categoryMeta.color }}
-                    />
-                    {categoryMeta.shortLabel}
+                    {categoryMeta && (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: categoryMeta.color }}
+                      />
+                    )}
+                    {categoryMeta ? categoryMeta.shortLabel : 'Category'}
                   </button>
 
                   {openPopover === 'category' && (
                     <div
-                      className="absolute left-0 top-full mt-1.5 z-50 w-[190px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
+                      className="absolute left-7 top-full mt-1.5 z-50 w-[200px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
                       style={{
                         backgroundColor: 'var(--bg-elevated)',
                         border: '1px solid var(--border-strong)',
@@ -609,12 +631,144 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                           </button>
                         )
                       })}
+                      {task.category && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void updateTask({ id: task.id, category: null })
+                            setOpenPopover(null)
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          Clear category
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Project Pill */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setOpenPopover((p) => (p === 'project' ? null : 'project'))}
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
+                    style={{
+                      backgroundColor:
+                        openPopover === 'project' ? 'var(--bg-active)' : 'var(--bg-elevated)',
+                      color: linkedProject ? 'var(--text-primary)' : 'var(--text-muted)'
+                    }}
+                  >
+                    {linkedProject ? (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: linkedProject.color }}
+                      />
+                    ) : (
+                      <FolderKanban size={11.5} />
+                    )}
+                    <span className="max-w-[120px] truncate">
+                      {linkedProject ? linkedProject.name : 'Project'}
+                    </span>
+                  </button>
+
+                  {openPopover === 'project' && (
+                    <div
+                      className="absolute left-7 top-full mt-1.5 z-50 w-[224px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-strong)',
+                        boxShadow: 'var(--shadow-modal)'
+                      }}
+                    >
+                      {projects.filter((p) => p.status === 'active').length === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenPopover(null)
+                            selectTask(null)
+                            setActiveNav('projects')
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--accent-coral)' }}
+                        >
+                          Create a project...
+                        </button>
+                      ) : (
+                        <>
+                          {projects
+                            .filter((p) => p.status === 'active')
+                            .map((proj) => {
+                              const active = task.project_id === proj.id
+                              return (
+                                <button
+                                  key={proj.id}
+                                  type="button"
+                                  onClick={() => {
+                                    void updateTask({ id: task.id, project_id: proj.id })
+                                    setOpenPopover(null)
+                                  }}
+                                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: proj.color }}
+                                    />
+                                    <span className="truncate">{proj.name}</span>
+                                  </span>
+                                  {active && (
+                                    <Check
+                                      size={12}
+                                      className="shrink-0"
+                                      style={{ color: 'var(--accent-coral)' }}
+                                    />
+                                  )}
+                                </button>
+                              )
+                            })}
+                          {linkedProject && (
+                            <>
+                              <div
+                                className="my-1"
+                                style={{ borderTop: '1px solid var(--border-subtle)' }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  selectProject(linkedProject.id)
+                                  setOpenPopover(null)
+                                  selectTask(null)
+                                  setActiveNav('projects')
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                Open project
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void updateTask({ id: task.id, project_id: null })
+                                  setOpenPopover(null)
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                Remove from project
+                              </button>
+                            </>
+                          )}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
 
                 {/* Repeat / Routine Pill */}
-                <div className="relative">
+                <div>
                   <button
                     type="button"
                     onClick={() => setOpenPopover((p) => (p === 'repeat' ? null : 'repeat'))}
@@ -635,7 +789,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
 
                   {openPopover === 'repeat' && (
                     <div
-                      className="absolute left-0 top-full mt-1.5 z-50 w-[224px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
+                      className="absolute left-7 top-full mt-1.5 z-50 w-[224px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
                       style={{
                         backgroundColor: 'var(--bg-elevated)',
                         border: '1px solid var(--border-strong)',

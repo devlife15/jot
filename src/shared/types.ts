@@ -8,13 +8,42 @@ export interface Subtask {
   done: boolean
 }
 
+export type ProjectStatus = 'active' | 'completed'
+
+export interface Project {
+  id: string
+  name: string
+  description: string
+  color: string // Hex color string
+  status: ProjectStatus
+  target_date: string | null // 'YYYY-MM-DD'
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateProjectInput {
+  name: string
+  description?: string
+  color?: string
+  target_date?: string | null
+}
+
+export interface UpdateProjectInput {
+  id: string
+  name?: string
+  description?: string
+  color?: string
+  status?: ProjectStatus
+  target_date?: string | null
+}
+
 export interface Task {
   id: string
   title: string
   status: TaskStatus
-  category: TaskCategory
+  category: TaskCategory | null
   tag: string | null
-  duration_min: number
+  duration_min: number | null
   due_date: string | null // 'YYYY-MM-DD'
   scheduled_start: string | null // ISO-8601 local/UTC timestamp
   scheduled_end: string | null // ISO-8601 timestamp
@@ -23,6 +52,7 @@ export interface Task {
   is_external_gcal: boolean
   routine_id: string | null
   occurrence_date: string | null // 'YYYY-MM-DD'
+  project_id: string | null
   created_at: string
   updated_at: string
 }
@@ -87,26 +117,28 @@ export interface RoutineMutationResult {
 export interface CreateTaskInput {
   title: string
   status?: TaskStatus
-  category?: TaskCategory
+  category?: TaskCategory | null
   tag?: string | null
-  duration_min?: number
+  duration_min?: number | null
   due_date?: string | null
   scheduled_start?: string | null
   scheduled_end?: string | null
   subtasks?: Subtask[]
+  project_id?: string | null
 }
 
 export interface UpdateTaskInput {
   id: string
   title?: string
   status?: TaskStatus
-  category?: TaskCategory
+  category?: TaskCategory | null
   tag?: string | null
-  duration_min?: number
+  duration_min?: number | null
   due_date?: string | null
   scheduled_start?: string | null
   scheduled_end?: string | null
   subtasks?: Subtask[]
+  project_id?: string | null
 }
 
 export type NoteKind = 'daily' | 'task' | 'standalone'
@@ -143,7 +175,15 @@ export type ColorPalette =
 export type CalendarViewMode = 'day' | '3day' | 'week'
 
 export type NavSection =
-  'inbox' | 'today' | 'overdue' | 'upcoming' | 'planner' | 'routines' | 'calendar' | 'notes'
+  | 'inbox'
+  | 'today'
+  | 'overdue'
+  | 'upcoming'
+  | 'planner'
+  | 'projects'
+  | 'routines'
+  | 'calendar'
+  | 'notes'
 
 export interface CustomQuote {
   id: string
@@ -232,6 +272,12 @@ export interface JotAPI {
     update: (input: UpdateRoutineInput) => Promise<RoutineMutationResult>
     delete: (id: string) => Promise<{ ok: boolean; tasks: Task[] }>
     materialize: () => Promise<Task[]>
+  }
+  projects: {
+    list: () => Promise<Project[]>
+    create: (input: CreateProjectInput) => Promise<Project>
+    update: (input: UpdateProjectInput) => Promise<Project>
+    delete: (id: string) => Promise<boolean>
   }
   notes: {
     list: () => Promise<Note[]>

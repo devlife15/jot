@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Columns3,
   FileText,
+  FolderKanban,
   History,
   Moon,
   Palette,
@@ -228,6 +229,17 @@ function CommandPaletteDialog(): React.JSX.Element {
         }
       },
       {
+        id: 'act-projects',
+        group: 'Actions',
+        title: 'Open Projects',
+        subtitle: 'Simple project checklists & progress rings',
+        icon: FolderKanban,
+        run: () => {
+          close()
+          setActiveNav('projects')
+        }
+      },
+      {
         id: 'act-routines',
         group: 'Actions',
         title: 'Open Routines (Recurring Tasks)',
@@ -346,7 +358,7 @@ function CommandPaletteDialog(): React.JSX.Element {
         ]
           .filter(Boolean)
           .join(' · '),
-        colorDot: CATEGORY_META[t.category]?.color,
+        colorDot: t.category ? CATEGORY_META[t.category]?.color : undefined,
         icon: CheckSquare,
         run: () => {
           close()

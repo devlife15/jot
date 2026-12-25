@@ -1,18 +1,22 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { writeFileSync } from 'fs'
 import type {
+  CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
   QuickCapturePayload,
+  UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
   UpsertNoteInput
 } from '@shared/types'
 import {
   backupDatabaseToFile,
+  createProject,
   createRoutine,
   createTask,
   deleteNote,
+  deleteProject,
   deleteRoutine,
   deleteTask,
   getAllSettings,
@@ -22,12 +26,14 @@ import {
   getSettingKey,
   getTaskById,
   listNotes,
+  listProjects,
   listRoutines,
   listTasks,
   materializeRoutines,
   type MaterializeResult,
   rolloverTasks,
   setSetting,
+  updateProject,
   updateRoutine,
   updateTask,
   upsertNote
@@ -162,6 +168,12 @@ export function registerIpcHandlers(): void {
     runRoutineMaterialization(false)
     return listTasks()
   })
+
+  // Projects
+  ipcMain.handle('projects:list', () => listProjects())
+  ipcMain.handle('projects:create', (_event, input: CreateProjectInput) => createProject(input))
+  ipcMain.handle('projects:update', (_event, input: UpdateProjectInput) => updateProject(input))
+  ipcMain.handle('projects:delete', (_event, id: string) => deleteProject(id))
 
   // Notes (with .md mirror hooks)
   ipcMain.handle('notes:list', () => listNotes())
@@ -311,6 +323,7 @@ export function registerIpcHandlers(): void {
           custom_quotes: settings.custom_quotes
         },
         tasks: listTasks(),
+        projects: listProjects(),
         routines: listRoutines(),
         notes: listNotes()
       }

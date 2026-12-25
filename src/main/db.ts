@@ -6,11 +6,14 @@ import type {
   AppSettings,
   CalendarViewMode,
   ColorPalette,
+  CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
   CustomQuote,
   Note,
   NoteKind,
+  Project,
+  ProjectStatus,
   RecurrenceType,
   Routine,
   Subtask,
@@ -18,6 +21,7 @@ import type {
   TaskCategory,
   TaskStatus,
   ThemeMode,
+  UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
   UpsertNoteInput
@@ -39,6 +43,18 @@ interface TaskRow {
   is_external_gcal: number
   routine_id?: string | null
   occurrence_date?: string | null
+  project_id?: string | null
+  created_at: string
+  updated_at: string
+}
+
+interface ProjectRow {
+  id: string
+  name: string
+  description: string | null
+  color: string | null
+  status: string
+  target_date: string | null
   created_at: string
   updated_at: string
 }
@@ -102,9 +118,9 @@ function rowToTask(row: TaskRow): Task {
     id: row.id,
     title: row.title,
     status: (row.status === 'done' ? 'done' : 'todo') as TaskStatus,
-    category: (row.category || 'mint') as TaskCategory,
+    category: row.category ? (row.category as TaskCategory) : null,
     tag: row.tag,
-    duration_min: row.duration_min ?? 30,
+    duration_min: row.duration_min && row.duration_min > 0 ? row.duration_min : null,
     due_date: row.due_date,
     scheduled_start: row.scheduled_start,
     scheduled_end: row.scheduled_end,
@@ -113,6 +129,20 @@ function rowToTask(row: TaskRow): Task {
     is_external_gcal: row.is_external_gcal === 1,
     routine_id: row.routine_id ?? null,
     occurrence_date: row.occurrence_date ?? null,
+    project_id: row.project_id ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  }
+}
+
+function rowToProject(row: ProjectRow): Project {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description ?? '',
+    color: row.color || '#6366F1',
+    status: (row.status === 'completed' ? 'completed' : 'active') as ProjectStatus,
+    target_date: row.target_date ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at
   }
@@ -246,6 +276,17 @@ export function initDatabase(): Database.Database {
       occurrence_date TEXT NOT NULL,
       PRIMARY KEY (routine_id, occurrence_date)
     );
+
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#6366F1',
+      status TEXT NOT NULL DEFAULT 'active',
+      target_date TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `)
 
   // Safe schema migration for existing tasks tables
@@ -256,6 +297,9 @@ export function initDatabase(): Database.Database {
   }
   if (!colNames.has('occurrence_date')) {
     db.exec(`ALTER TABLE tasks ADD COLUMN occurrence_date TEXT`)
+  }
+  if (!colNames.has('project_id')) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN project_id TEXT`)
   }
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_routine_occurrence
@@ -501,8 +545,9 @@ export function createTask(input: CreateTaskInput): Task {
   const id = randomUUID()
   const nowIso = new Date().toISOString()
   const status: TaskStatus = input.status ?? 'todo'
-  const category: TaskCategory = input.category ?? 'mint'
-  const durationMin = Math.max(15, input.duration_min ?? 30)
+  const category: TaskCategory | null = input.category ?? null
+  const durationMin =
+    input.duration_min != null && input.duration_min > 0 ? Math.max(15, input.duration_min) : 0
   const subtasks = input.subtasks ?? []
 
   getDb()
@@ -511,8 +556,8 @@ export function createTask(input: CreateTaskInput): Task {
       INSERT INTO tasks (
         id, title, status, category, tag, duration_min,
         due_date, scheduled_start, scheduled_end, subtasks,
-        google_event_id, is_external_gcal, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
+        google_event_id, is_external_gcal, project_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?)
     `
     )
     .run(
@@ -526,6 +571,7 @@ export function createTask(input: CreateTaskInput): Task {
       input.scheduled_start ?? null,
       input.scheduled_end ?? null,
       JSON.stringify(subtasks),
+      input.project_id ?? null,
       nowIso,
       nowIso
     )
@@ -546,22 +592,28 @@ export function updateTask(input: UpdateTaskInput): Task {
 
   const nextTitle = input.title !== undefined ? input.title.trim() || current.title : current.title
   const nextStatus = input.status ?? current.status
-  const nextCategory = input.category ?? current.category
+  const nextCategory = input.category !== undefined ? input.category : current.category
   const nextTag = input.tag !== undefined ? input.tag : current.tag
   const nextDuration =
-    input.duration_min !== undefined ? Math.max(15, input.duration_min) : current.duration_min
+    input.duration_min !== undefined
+      ? input.duration_min != null && input.duration_min > 0
+        ? Math.max(15, input.duration_min)
+        : 0
+      : (current.duration_min ?? 0)
   const nextDueDate = input.due_date !== undefined ? input.due_date : current.due_date
   const nextStart =
     input.scheduled_start !== undefined ? input.scheduled_start : current.scheduled_start
   const nextEnd = input.scheduled_end !== undefined ? input.scheduled_end : current.scheduled_end
   const nextSubtasks = input.subtasks !== undefined ? input.subtasks : current.subtasks
+  const nextProjectId = input.project_id !== undefined ? input.project_id : current.project_id
 
   getDb()
     .prepare(
       `
       UPDATE tasks
       SET title = ?, status = ?, category = ?, tag = ?, duration_min = ?,
-          due_date = ?, scheduled_start = ?, scheduled_end = ?, subtasks = ?, updated_at = ?
+          due_date = ?, scheduled_start = ?, scheduled_end = ?, subtasks = ?,
+          project_id = ?, updated_at = ?
       WHERE id = ?
     `
     )
@@ -575,6 +627,7 @@ export function updateTask(input: UpdateTaskInput): Task {
       nextStart,
       nextEnd,
       JSON.stringify(nextSubtasks),
+      nextProjectId,
       nowIso,
       input.id
     )
@@ -1422,4 +1475,85 @@ export function deleteRoutine(id: string): { ok: boolean; deletedTasks: Task[] }
   database.prepare(`DELETE FROM routine_skips WHERE routine_id = ?`).run(id)
   const result = database.prepare(`DELETE FROM routines WHERE id = ?`).run(id)
   return { ok: result.changes > 0, deletedTasks }
+}
+
+// ============================================================================
+// Projects (Things 3 style task containers)
+// ============================================================================
+
+export function listProjects(): Project[] {
+  const rows = getDb()
+    .prepare(
+      `
+      SELECT * FROM projects
+      ORDER BY
+        CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC,
+        created_at DESC
+    `
+    )
+    .all() as ProjectRow[]
+  return rows.map(rowToProject)
+}
+
+export function getProjectById(id: string): Project | null {
+  const row = getDb().prepare(`SELECT * FROM projects WHERE id = ?`).get(id) as
+    ProjectRow | undefined
+  return row ? rowToProject(row) : null
+}
+
+export function createProject(input: CreateProjectInput): Project {
+  const id = randomUUID()
+  const nowIso = new Date().toISOString()
+  getDb()
+    .prepare(
+      `
+      INSERT INTO projects (
+        id, name, description, color, status, target_date, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
+    `
+    )
+    .run(
+      id,
+      input.name.trim(),
+      (input.description ?? '').trim(),
+      input.color || '#6366F1',
+      input.target_date ?? null,
+      nowIso,
+      nowIso
+    )
+  return getProjectById(id)!
+}
+
+export function updateProject(input: UpdateProjectInput): Project {
+  const current = getProjectById(input.id)
+  if (!current) {
+    throw new Error(`Project not found: ${input.id}`)
+  }
+  const nowIso = new Date().toISOString()
+  const nextName = input.name !== undefined ? input.name.trim() || current.name : current.name
+  const nextDescription =
+    input.description !== undefined ? input.description.trim() : current.description
+  const nextColor = input.color ?? current.color
+  const nextStatus = input.status ?? current.status
+  const nextTargetDate = input.target_date !== undefined ? input.target_date : current.target_date
+
+  getDb()
+    .prepare(
+      `
+      UPDATE projects
+      SET name = ?, description = ?, color = ?, status = ?, target_date = ?, updated_at = ?
+      WHERE id = ?
+    `
+    )
+    .run(nextName, nextDescription, nextColor, nextStatus, nextTargetDate, nowIso, input.id)
+
+  return getProjectById(input.id)!
+}
+
+export function deleteProject(id: string): boolean {
+  const database = getDb()
+  // Detach tasks cleanly so deleting a project never deletes your tasks
+  database.prepare(`UPDATE tasks SET project_id = NULL WHERE project_id = ?`).run(id)
+  const result = database.prepare(`DELETE FROM projects WHERE id = ?`).run(id)
+  return result.changes > 0
 }

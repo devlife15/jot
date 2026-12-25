@@ -1,12 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
+  CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
   FocusSessionState,
   GCalSyncStatus,
   JotAPI,
   QuickCapturePayload,
+  UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
   UpsertNoteInput
@@ -26,6 +28,12 @@ const api: JotAPI = {
     update: (input: UpdateRoutineInput) => ipcRenderer.invoke('routines:update', input),
     delete: (id: string) => ipcRenderer.invoke('routines:delete', id),
     materialize: () => ipcRenderer.invoke('routines:materialize')
+  },
+  projects: {
+    list: () => ipcRenderer.invoke('projects:list'),
+    create: (input: CreateProjectInput) => ipcRenderer.invoke('projects:create', input),
+    update: (input: UpdateProjectInput) => ipcRenderer.invoke('projects:update', input),
+    delete: (id: string) => ipcRenderer.invoke('projects:delete', id)
   },
   notes: {
     list: () => ipcRenderer.invoke('notes:list'),

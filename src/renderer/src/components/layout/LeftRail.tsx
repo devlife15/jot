@@ -4,6 +4,7 @@ import {
   CalendarRange,
   Columns3,
   FileText,
+  FolderKanban,
   History,
   Inbox,
   Moon,
@@ -32,6 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'overdue', label: 'Overdue', icon: History },
   { id: 'upcoming', label: 'Upcoming', icon: CalendarRange },
   { id: 'planner', label: 'Weekly Planner', icon: Columns3 },
+  { id: 'projects', label: 'Projects', icon: FolderKanban },
   { id: 'routines', label: 'Routines', icon: Repeat },
   { id: 'calendar', label: 'Deskpad Calendar', icon: Calendar },
   { id: 'notes', label: 'Notes', icon: FileText }

@@ -392,7 +392,9 @@ export function DeskpadCalendar(): React.JSX.Element {
                                           backgroundColor: 'transparent'
                                         }
                                       : {
-                                          backgroundColor: CATEGORY_META[item.category].color
+                                          backgroundColor: item.category
+                                            ? CATEGORY_META[item.category].color
+                                            : 'var(--text-muted)'
                                         }
                                   }
                                 />

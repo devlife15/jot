@@ -266,17 +266,19 @@ export function TaskSidebar(): React.JSX.Element {
             </div>
 
             {/* Live inline parsed pills */}
-            {parsedPreview && (parsedPreview.tag || parsedPreview.duration_min !== 30) && (
+            {parsedPreview && (parsedPreview.tag || parsedPreview.duration_min !== null) && (
               <div className="flex items-center gap-1.5 mt-1.5 px-1">
-                <span
-                  className="text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    color: 'var(--text-secondary)'
-                  }}
-                >
-                  {formatDuration(parsedPreview.duration_min)}
-                </span>
+                {parsedPreview.duration_min !== null && (
+                  <span
+                    className="text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    {formatDuration(parsedPreview.duration_min)}
+                  </span>
+                )}
                 {parsedPreview.tag && (
                   <span
                     className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded-md"
@@ -287,7 +289,9 @@ export function TaskSidebar(): React.JSX.Element {
                   >
                     <span
                       className="w-1.5 h-1.5 rounded-full"
-                      style={{ backgroundColor: CATEGORY_META[parsedPreview.category].color }}
+                      style={{
+                        backgroundColor: CATEGORY_META[parsedPreview.category ?? 'mint'].color
+                      }}
                     />
                     #{parsedPreview.tag}
                   </span>

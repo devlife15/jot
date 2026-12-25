@@ -292,7 +292,7 @@ export function FocusPopover(): React.JSX.Element | null {
                     void startFocus({
                       taskId: t.id,
                       title: t.title,
-                      durationMin: t.duration_min
+                      durationMin: t.duration_min ?? 25
                     })
                   }
                   className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
@@ -307,7 +307,7 @@ export function FocusPopover(): React.JSX.Element | null {
                     className="text-[11px] tabular-nums shrink-0"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    {formatDuration(t.duration_min)}
+                    {formatDuration(t.duration_min ?? 25)}
                   </span>
                 </button>
               ))}

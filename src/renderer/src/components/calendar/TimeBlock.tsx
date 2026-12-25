@@ -40,10 +40,11 @@ export function TimeBlock({
   const widthPct = 100 / Math.max(1, totalColumns)
   const leftPct = columnIndex * widthPct
 
+  const blockCategory = task.category ?? 'mint'
   const borderVar = task.is_external_gcal
     ? 'var(--block-gcal-border)'
-    : `var(--block-${task.category}-border)`
-  const bgVar = task.is_external_gcal ? 'var(--block-gcal-bg)' : `var(--block-${task.category}-bg)`
+    : `var(--block-${blockCategory}-border)`
+  const bgVar = task.is_external_gcal ? 'var(--block-gcal-bg)' : `var(--block-${blockCategory}-bg)`
 
   const startIso = task.scheduled_start
   const endIso = task.scheduled_end
@@ -130,7 +131,7 @@ export function TimeBlock({
         >
           <span
             className="w-7 h-[3px] rounded-full"
-            style={{ backgroundColor: `var(--block-${task.category}-dot)`, opacity: 0.7 }}
+            style={{ backgroundColor: `var(--block-${blockCategory}-dot)`, opacity: 0.7 }}
           />
         </div>
       )}

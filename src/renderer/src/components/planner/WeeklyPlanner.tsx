@@ -171,7 +171,7 @@ export function WeeklyPlanner(): React.JSX.Element {
       if (task.is_external_gcal) {
         if (effDate && weekSet.has(effDate)) {
           extDay.get(effDate)?.push(task)
-          totalWeekMinutes += task.duration_min
+          totalWeekMinutes += task.duration_min ?? 0
         }
         continue
       }
@@ -188,7 +188,7 @@ export function WeeklyPlanner(): React.JSX.Element {
       if (weekSet.has(effDate)) {
         byDay.get(effDate)?.push(task)
         if (task.status === 'todo') {
-          totalWeekMinutes += task.duration_min
+          totalWeekMinutes += task.duration_min ?? 0
         }
       }
     }
@@ -251,7 +251,7 @@ export function WeeklyPlanner(): React.JSX.Element {
 
       if (task.scheduled_start) {
         const startMin = minutesFromMidnight(task.scheduled_start)
-        const range = createScheduledRange(target, startMin, task.duration_min)
+        const range = createScheduledRange(target, startMin, task.duration_min ?? 30)
         void updateTask({
           id: task.id,
           due_date: target,
@@ -593,8 +593,8 @@ export function WeeklyPlanner(): React.JSX.Element {
               const plannedMinutes =
                 dayTasks
                   .filter((t) => t.status === 'todo')
-                  .reduce((sum, t) => sum + t.duration_min, 0) +
-                dayExternal.reduce((sum, t) => sum + t.duration_min, 0)
+                  .reduce((sum, t) => sum + (t.duration_min ?? 0), 0) +
+                dayExternal.reduce((sum, t) => sum + (t.duration_min ?? 0), 0)
 
               const loadRatio = Math.min(1, plannedMinutes / DAILY_CAPACITY_MIN)
               const isOverloaded = plannedMinutes > 7.5 * 60
@@ -712,7 +712,7 @@ export function WeeklyPlanner(): React.JSX.Element {
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             {formatTimeShort(ev.scheduled_start)} ·{' '}
-                            {formatDuration(ev.duration_min)}
+                            {formatDuration(ev.duration_min ?? 30)}
                           </div>
                         )}
                       </button>
@@ -780,12 +780,14 @@ export function WeeklyPlanner(): React.JSX.Element {
           <span className="text-xs font-medium truncate" style={{ color: 'var(--text-primary)' }}>
             {dragState.task.title}
           </span>
-          <span
-            className="text-[11px] font-medium tabular-nums shrink-0"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {formatDuration(dragState.task.duration_min)}
-          </span>
+          {dragState.task.duration_min !== null && (
+            <span
+              className="text-[11px] font-medium tabular-nums shrink-0"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {formatDuration(dragState.task.duration_min)}
+            </span>
+          )}
         </div>
       )}
     </main>
@@ -809,8 +811,22 @@ function PlannerTaskCard({
   onClick,
   onToggleDone
 }: PlannerTaskCardProps): React.JSX.Element {
+  const projects = useJotStore((s) => s.projects)
   const isDone = task.status === 'done'
-  const categoryColor = CATEGORY_META[task.category]?.color ?? 'var(--text-muted)'
+  const categoryColor = task.category
+    ? (CATEGORY_META[task.category]?.color ?? 'var(--text-muted)')
+    : null
+  const linkedProject = task.project_id
+    ? (projects.find((p) => p.id === task.project_id) ?? null)
+    : null
+  const hasMeta = Boolean(
+    task.duration_min ||
+    task.tag ||
+    task.category ||
+    linkedProject ||
+    task.scheduled_start ||
+    task.routine_id
+  )
 
   return (
     <div
@@ -832,43 +848,64 @@ function PlannerTaskCard({
             <HandDrawnStrike text={task.title} checked={isDone} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-            <span
-              className="text-[10.5px] font-medium tabular-nums"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {formatDuration(task.duration_min)}
-            </span>
+          {hasMeta && (
+            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+              {task.duration_min !== null && (
+                <span
+                  className="text-[10.5px] font-medium tabular-nums"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {formatDuration(task.duration_min)}
+                </span>
+              )}
 
-            <span
-              className="inline-flex items-center gap-1 text-[10.5px]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: categoryColor }}
-              />
-              {task.tag ? `#${task.tag}` : CATEGORY_META[task.category].shortLabel}
-            </span>
+              {(task.tag || task.category) && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10.5px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {categoryColor && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: categoryColor }}
+                    />
+                  )}
+                  {task.tag ? `#${task.tag}` : CATEGORY_META[task.category!].shortLabel}
+                </span>
+              )}
 
-            {task.scheduled_start && (
-              <span
-                className="text-[10.5px] font-medium tabular-nums px-1 py-0.25 rounded"
-                style={{
-                  backgroundColor: 'var(--accent-coral-soft)',
-                  color: 'var(--accent-coral)'
-                }}
-              >
-                {formatTimeShort(task.scheduled_start)}
-              </span>
-            )}
+              {linkedProject && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10.5px] max-w-[110px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: linkedProject.color }}
+                  />
+                  <span className="truncate">{linkedProject.name}</span>
+                </span>
+              )}
 
-            {task.routine_id && (
-              <span title="Repeating routine" style={{ color: 'var(--text-muted)' }}>
-                <Repeat size={10} strokeWidth={2.1} />
-              </span>
-            )}
-          </div>
+              {task.scheduled_start && (
+                <span
+                  className="text-[10.5px] font-medium tabular-nums px-1 py-0.25 rounded"
+                  style={{
+                    backgroundColor: 'var(--accent-coral-soft)',
+                    color: 'var(--accent-coral)'
+                  }}
+                >
+                  {formatTimeShort(task.scheduled_start)}
+                </span>
+              )}
+
+              {task.routine_id && (
+                <span title="Repeating routine" style={{ color: 'var(--text-muted)' }}>
+                  <Repeat size={10} strokeWidth={2.1} />
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <span
