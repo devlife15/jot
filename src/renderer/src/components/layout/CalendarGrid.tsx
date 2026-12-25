@@ -540,9 +540,6 @@ export function CalendarGrid(): React.JSX.Element {
                 type="button"
                 onClick={() => setAnchorDate(key)}
                 className="flex flex-col items-center justify-center gap-1 py-2.5 transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
-                style={{
-                  borderLeft: '1px solid var(--border-subtle)'
-                }}
               >
                 <span
                   className="text-[11px] font-semibold uppercase tracking-[0.06em] leading-none"
@@ -628,7 +625,7 @@ export function CalendarGrid(): React.JSX.Element {
                   onDoubleClick={(e) => handleColumnDoubleClick(dateKey, e)}
                   className="relative h-full"
                   style={{
-                    borderLeft: '1px solid var(--border-subtle)',
+                    borderLeft: '1px solid var(--grid-line)',
                     backgroundColor: isToday ? 'var(--accent-coral-tint)' : 'transparent'
                   }}
                 >
@@ -640,15 +637,14 @@ export function CalendarGrid(): React.JSX.Element {
                       style={{
                         top: `${hour * HOUR_HEIGHT}px`,
                         height: `${HOUR_HEIGHT}px`,
-                        borderTop: hour === 0 ? 'none' : '1px solid var(--border-subtle)'
+                        borderTop: hour === 0 ? 'none' : '1px solid var(--grid-line)'
                       }}
                     >
                       <div
                         className="absolute left-0 right-0"
                         style={{
                           top: `${HOUR_HEIGHT / 2}px`,
-                          borderTop: '1px dashed var(--border-subtle)',
-                          opacity: 0.45
+                          borderTop: '1px dashed var(--grid-line-half)'
                         }}
                       />
                     </div>
