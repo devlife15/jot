@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
 import { useJotStore } from '@renderer/store/useJotStore'
-import { formatHumanDate } from '@renderer/utils/dateUtils'
 import { parseQuickTaskInput } from '@renderer/utils/taskParser'
 import { MarkdownEditor } from './MarkdownEditor'
 
@@ -71,15 +70,6 @@ export function DailyScratchpad(): React.JSX.Element {
           >
             Daily Scratchpad
           </h3>
-          <span
-            className="text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums shrink-0"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              color: 'var(--text-secondary)'
-            }}
-          >
-            {formatHumanDate(anchorDate)}
-          </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
