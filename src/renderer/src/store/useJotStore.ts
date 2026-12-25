@@ -3,12 +3,16 @@ import type {
   AppSettings,
   CalendarViewMode,
   ColorPalette,
+  CreateRoutineInput,
   CreateTaskInput,
+  FocusSessionState,
   GCalSyncStatus,
   NavSection,
   Note,
+  Routine,
   Task,
   ThemeMode,
+  UpdateRoutineInput,
   UpdateTaskInput,
   UpsertNoteInput
 } from '@shared/types'
@@ -23,9 +27,11 @@ export interface DraggingTaskState {
 interface JotStoreState {
   isLoaded: boolean
   tasks: Task[]
+  routines: Routine[]
   notes: Note[]
   settings: AppSettings
   gcalStatus: GCalSyncStatus
+  focusState: FocusSessionState
 
   activeNav: NavSection
   anchorDate: string
@@ -35,6 +41,7 @@ interface JotStoreState {
   selectedNoteId: string | null
   commandPaletteOpen: boolean
   settingsOpen: boolean
+  focusPopoverOpen: boolean
   quickAddFocusTick: number
   toastMessage: string | null
 
@@ -57,6 +64,7 @@ interface JotStoreState {
   selectNote: (noteId: string | null) => void
   setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
+  setFocusPopoverOpen: (open: boolean) => void
   requestQuickAddFocus: () => void
   showToast: (message: string) => void
   clearToast: () => void
@@ -73,6 +81,13 @@ interface JotStoreState {
   deleteTask: (id: string) => Promise<void>
   rolloverOverdueTasks: () => Promise<void>
 
+  // Routine IPC actions
+  createRoutine: (input: CreateRoutineInput) => Promise<Routine>
+  updateRoutine: (input: UpdateRoutineInput) => Promise<Routine>
+  toggleRoutineActive: (id: string) => Promise<void>
+  deleteRoutine: (id: string) => Promise<void>
+  reloadRoutines: () => Promise<void>
+
   // Note IPC actions
   ensureDailyNote: (dateKey: string) => Promise<Note>
   ensureTaskNote: (taskId: string) => Promise<Note>
@@ -80,23 +95,46 @@ interface JotStoreState {
   createStandaloneNote: () => Promise<Note>
   deleteNote: (id: string) => Promise<void>
 
-  // Settings & Sync
+  // Settings, Sync & Desktop Superpowers
   updateSetting: (key: string, value: string) => Promise<void>
+  reloadSettings: () => Promise<void>
   setGCalStatus: (status: GCalSyncStatus) => void
   reloadTasks: () => Promise<void>
+  reloadNotes: () => Promise<void>
   syncGCalNow: () => Promise<GCalSyncStatus>
+  setFocusState: (state: FocusSessionState) => void
+  startFocus: (input: {
+    taskId?: string | null
+    title: string
+    durationMin: number
+  }) => Promise<void>
+  toggleFocusPause: () => Promise<void>
+  addFocusMinutes: (minutes: number) => Promise<void>
+  stopFocus: () => Promise<void>
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
-  color_palette: 'monochrome',
+  color_palette: 'indigo',
   calendar_view: '3day',
   gcal_calendar_id: '',
   gcal_sync_token: '',
   gcal_enabled: false,
-  md_mirror_dir: ''
+  md_mirror_dir: '',
+  notifications_enabled: true,
+  daily_quote_enabled: true,
+  custom_quotes: []
+}
+
+const DEFAULT_FOCUS_STATE: FocusSessionState = {
+  active: false,
+  paused: false,
+  taskId: null,
+  title: '',
+  totalSeconds: 0,
+  remainingSeconds: 0
 }
 
 const DEFAULT_GCAL_STATUS: GCalSyncStatus = {
@@ -118,9 +156,11 @@ function applyThemeToDom(theme: ThemeMode, palette?: ColorPalette): void {
 export const useJotStore = create<JotStoreState>((set, get) => ({
   isLoaded: false,
   tasks: [],
+  routines: [],
   notes: [],
   settings: DEFAULT_SETTINGS,
   gcalStatus: DEFAULT_GCAL_STATUS,
+  focusState: DEFAULT_FOCUS_STATE,
 
   activeNav: 'today',
   anchorDate: getTodayKey(),
@@ -130,36 +170,33 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   selectedNoteId: null,
   commandPaletteOpen: false,
   settingsOpen: false,
+  focusPopoverOpen: false,
   quickAddFocusTick: 0,
   toastMessage: null,
 
   draggingTask: null,
 
   hydrate: async () => {
-    const today = getTodayKey()
-    const [tasks, notes, settings, gcalStatus] = await Promise.all([
+    const [tasks, routines, notes, settings, gcalStatus, focusState] = await Promise.all([
       window.api.tasks.list(),
+      window.api.routines.list(),
       window.api.notes.list(),
       window.api.settings.getAll(),
-      window.api.gcal.getStatus()
+      window.api.gcal.getStatus(),
+      window.api.focus.getState()
     ])
     applyThemeToDom(settings.theme, settings.color_palette)
 
-    // Ensure today's daily scratchpad exists
-    let hydratedNotes = notes
-    if (!notes.some((n) => n.kind === 'daily' && n.daily_date === today)) {
-      const daily = await window.api.notes.getDaily(today)
-      hydratedNotes = [daily, ...notes]
-    }
-
-    const firstNote = hydratedNotes.find((n) => n.is_pinned) ?? hydratedNotes[0] ?? null
+    const firstNote = notes.find((n) => n.is_pinned) ?? notes[0] ?? null
 
     set({
       isLoaded: true,
       tasks,
-      notes: hydratedNotes,
+      routines,
+      notes,
       settings,
       gcalStatus,
+      focusState,
       selectedNoteId: get().selectedNoteId ?? firstNote?.id ?? null
     })
   },
@@ -207,6 +244,7 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   selectNote: (noteId) => set({ selectedNoteId: noteId }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setFocusPopoverOpen: (open) => set({ focusPopoverOpen: open }),
   requestQuickAddFocus: () => set((s) => ({ quickAddFocusTick: s.quickAddFocusTick + 1 })),
 
   showToast: (message) => {
@@ -283,6 +321,50 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
     get().showToast('Rolled unfinished tasks over to Today')
   },
 
+  createRoutine: async (input) => {
+    const { routine, tasks } = await window.api.routines.create(input)
+    set((s) => ({
+      routines: [...s.routines, routine],
+      tasks
+    }))
+    get().showToast(`Routine "${routine.title}" saved`)
+    return routine
+  },
+
+  updateRoutine: async (input) => {
+    const { routine, tasks } = await window.api.routines.update(input)
+    set((s) => ({
+      routines: s.routines.map((r) => (r.id === routine.id ? routine : r)),
+      tasks
+    }))
+    return routine
+  },
+
+  toggleRoutineActive: async (id) => {
+    const routine = get().routines.find((r) => r.id === id)
+    if (!routine) return
+    const nextActive = !routine.active
+    await get().updateRoutine({ id, active: nextActive })
+    get().showToast(nextActive ? `Resumed "${routine.title}"` : `Paused "${routine.title}"`)
+  },
+
+  deleteRoutine: async (id) => {
+    const routine = get().routines.find((r) => r.id === id)
+    const { tasks } = await window.api.routines.delete(id)
+    set((s) => ({
+      routines: s.routines.filter((r) => r.id !== id),
+      tasks
+    }))
+    if (routine) {
+      get().showToast(`Deleted routine "${routine.title}"`)
+    }
+  },
+
+  reloadRoutines: async () => {
+    const routines = await window.api.routines.list()
+    set({ routines })
+  },
+
   ensureDailyNote: async (dateKey) => {
     const existing = get().notes.find((n) => n.kind === 'daily' && n.daily_date === dateKey)
     if (existing) return existing
@@ -352,11 +434,22 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
     set({ settings: updated })
   },
 
+  reloadSettings: async () => {
+    const updated = await window.api.settings.getAll()
+    applyThemeToDom(updated.theme, updated.color_palette)
+    set({ settings: updated })
+  },
+
   setGCalStatus: (status) => set({ gcalStatus: status }),
 
   reloadTasks: async () => {
     const tasks = await window.api.tasks.list()
     set({ tasks })
+  },
+
+  reloadNotes: async () => {
+    const notes = await window.api.notes.list()
+    set({ notes })
   },
 
   syncGCalNow: async () => {
@@ -365,10 +458,32 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
     if (status.state === 'synced') {
       get().showToast('Google Calendar synced')
     } else if (status.state === 'offline') {
-      get().showToast('Offline — changes queued for sync')
+      get().showToast('Offline: changes queued for sync')
     } else if (status.state === 'error' && status.lastError) {
       get().showToast(`Sync error: ${status.lastError}`)
     }
     return status
+  },
+
+  setFocusState: (focusState) => set({ focusState }),
+
+  startFocus: async (input) => {
+    const next = await window.api.focus.start(input)
+    set({ focusState: next, focusPopoverOpen: true })
+  },
+
+  toggleFocusPause: async () => {
+    const next = await window.api.focus.togglePause()
+    set({ focusState: next })
+  },
+
+  addFocusMinutes: async (minutes) => {
+    const next = await window.api.focus.addMinutes(minutes)
+    set({ focusState: next })
+  },
+
+  stopFocus: async () => {
+    const next = await window.api.focus.stop()
+    set({ focusState: next })
   }
 }))

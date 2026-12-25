@@ -3,15 +3,19 @@ import {
   Calendar,
   CalendarDays,
   CheckSquare,
+  Columns3,
   FileText,
+  History,
   Moon,
   Palette,
   PanelLeft,
   Plus,
   RefreshCw,
+  Repeat,
   Search,
   Settings,
-  Sun
+  Sun,
+  Timer
 } from 'lucide-react'
 import { CATEGORY_META } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
@@ -57,6 +61,7 @@ function CommandPaletteDialog(): React.JSX.Element {
   const setColorPalette = useJotStore((s) => s.setColorPalette)
   const toggleSidebar = useJotStore((s) => s.toggleSidebar)
   const setSettingsOpen = useJotStore((s) => s.setSettingsOpen)
+  const setFocusPopoverOpen = useJotStore((s) => s.setFocusPopoverOpen)
   const createStandaloneNote = useJotStore((s) => s.createStandaloneNote)
   const requestQuickAddFocus = useJotStore((s) => s.requestQuickAddFocus)
   const syncGCalNow = useJotStore((s) => s.syncGCalNow)
@@ -109,16 +114,6 @@ function CommandPaletteDialog(): React.JSX.Element {
         }
       },
       {
-        id: 'act-palette-monochrome',
-        group: 'Actions',
-        title: 'Theme: Monochrome (Black & White)',
-        icon: Palette,
-        run: () => {
-          close()
-          void setColorPalette('monochrome')
-        }
-      },
-      {
         id: 'act-palette-indigo',
         group: 'Actions',
         title: 'Theme: Electric Indigo',
@@ -126,16 +121,6 @@ function CommandPaletteDialog(): React.JSX.Element {
         run: () => {
           close()
           void setColorPalette('indigo')
-        }
-      },
-      {
-        id: 'act-palette-coral',
-        group: 'Actions',
-        title: 'Theme: Superlist Coral',
-        icon: Palette,
-        run: () => {
-          close()
-          void setColorPalette('coral')
         }
       },
       {
@@ -149,13 +134,63 @@ function CommandPaletteDialog(): React.JSX.Element {
         }
       },
       {
-        id: 'act-palette-paper',
+        id: 'act-palette-cobalt',
         group: 'Actions',
-        title: 'Theme: Warm Paper',
+        title: 'Theme: Cobalt Blue',
         icon: Palette,
         run: () => {
           close()
-          void setColorPalette('paper')
+          void setColorPalette('cobalt')
+        }
+      },
+      {
+        id: 'act-palette-teal',
+        group: 'Actions',
+        title: 'Theme: Deep Teal',
+        icon: Palette,
+        run: () => {
+          close()
+          void setColorPalette('teal')
+        }
+      },
+      {
+        id: 'act-palette-violet',
+        group: 'Actions',
+        title: 'Theme: Royal Violet',
+        icon: Palette,
+        run: () => {
+          close()
+          void setColorPalette('violet')
+        }
+      },
+      {
+        id: 'act-palette-rose',
+        group: 'Actions',
+        title: 'Theme: Ruby Rose',
+        icon: Palette,
+        run: () => {
+          close()
+          void setColorPalette('rose')
+        }
+      },
+      {
+        id: 'act-palette-copper',
+        group: 'Actions',
+        title: 'Theme: Burnt Copper',
+        icon: Palette,
+        run: () => {
+          close()
+          void setColorPalette('copper')
+        }
+      },
+      {
+        id: 'act-palette-coral',
+        group: 'Actions',
+        title: 'Theme: Superlist Coral',
+        icon: Palette,
+        run: () => {
+          close()
+          void setColorPalette('coral')
         }
       },
       {
@@ -168,6 +203,39 @@ function CommandPaletteDialog(): React.JSX.Element {
           close()
           setActiveNav('today')
           jumpToToday()
+        }
+      },
+      {
+        id: 'act-overdue',
+        group: 'Actions',
+        title: 'Open Overdue Tasks',
+        subtitle: 'Unchecked tasks from before today',
+        icon: History,
+        run: () => {
+          close()
+          setActiveNav('overdue')
+        }
+      },
+      {
+        id: 'act-planner',
+        group: 'Actions',
+        title: 'Open Weekly Planning Board',
+        subtitle: 'Drag & balance tasks across Mon–Sun',
+        icon: Columns3,
+        run: () => {
+          close()
+          setActiveNav('planner')
+        }
+      },
+      {
+        id: 'act-routines',
+        group: 'Actions',
+        title: 'Open Routines (Recurring Tasks)',
+        subtitle: 'Manage daily, weekly & monthly repeating schedules',
+        icon: Repeat,
+        run: () => {
+          close()
+          setActiveNav('routines')
         }
       },
       {
@@ -222,6 +290,17 @@ function CommandPaletteDialog(): React.JSX.Element {
         run: () => {
           close()
           toggleSidebar()
+        }
+      },
+      {
+        id: 'act-focus',
+        group: 'Actions',
+        title: 'Open Focus Timer',
+        subtitle: 'Start or manage a focus session',
+        icon: Timer,
+        run: () => {
+          close()
+          setFocusPopoverOpen(true)
         }
       },
       {
@@ -317,6 +396,7 @@ function CommandPaletteDialog(): React.JSX.Element {
     setColorPalette,
     toggleSidebar,
     setSettingsOpen,
+    setFocusPopoverOpen,
     createStandaloneNote,
     requestQuickAddFocus,
     syncGCalNow,

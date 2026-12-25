@@ -11,9 +11,13 @@ import './styles/tokens.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { QuickCaptureModal } from './components/tasks/QuickCaptureModal'
+
+const isQuickCapture = window.location.hash === '#quick-capture'
+if (isQuickCapture) {
+  document.documentElement.classList.add('jot-quick-capture')
+}
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
+  <StrictMode>{isQuickCapture ? <QuickCaptureModal /> : <App />}</StrictMode>
 )

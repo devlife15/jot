@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { CalendarArrowUp, CheckSquare, Clock, GripVertical } from 'lucide-react'
+import { CalendarArrowUp, CheckSquare, Clock, GripVertical, Repeat } from 'lucide-react'
 import { CATEGORY_META, type Task } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
 import { formatDuration, formatTimeShort, getTodayKey } from '@renderer/utils/dateUtils'
@@ -68,7 +68,12 @@ export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.
 
   const handleMoveToToday = (e: React.MouseEvent): void => {
     e.stopPropagation()
-    void updateTask({ id: task.id, due_date: getTodayKey() })
+    void updateTask({
+      id: task.id,
+      due_date: getTodayKey(),
+      scheduled_start: null,
+      scheduled_end: null
+    })
     showToast('Moved to Today')
   }
 
@@ -162,6 +167,21 @@ export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.
             >
               <CheckSquare size={10} />
               {completedSubtasks}/{totalSubtasks}
+            </span>
+          )}
+
+          {/* Routine Indicator */}
+          {task.routine_id && (
+            <span
+              title="Repeating routine"
+              className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px]"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-muted)',
+                border: '1px solid var(--border-subtle)'
+              }}
+            >
+              <Repeat size={10} strokeWidth={2.1} />
             </span>
           )}
         </div>

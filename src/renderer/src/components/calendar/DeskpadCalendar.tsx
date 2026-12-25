@@ -304,7 +304,7 @@ export function DeskpadCalendar(): React.JSX.Element {
            ================================================================ */}
         {scale === 'month' ? (
           <section className="mt-2">
-            {/* Weekday Columns Header — Single crisp underline per column */}
+            {/* Weekday Columns Header: Single crisp underline per column */}
             <div className="grid grid-cols-7 gap-x-6">
               {WEEKDAYS_MON.map((letter, idx) => (
                 <div

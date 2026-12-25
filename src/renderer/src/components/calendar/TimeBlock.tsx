@@ -1,3 +1,4 @@
+import { Repeat } from 'lucide-react'
 import type { Task } from '@shared/types'
 import { HandDrawnStrike, TaskCheckbox } from '@renderer/components/tasks/HandDrawnStrike'
 import { formatDuration, formatTimeRange } from '@renderer/utils/dateUtils'
@@ -33,6 +34,7 @@ export function TimeBlock({
   const top = (startMinutes / 60) * HOUR_HEIGHT
   const height = Math.max(22, (durationMin / 60) * HOUR_HEIGHT - 2)
   const isCompact = durationMin <= 30
+  const isMedium = durationMin > 30 && durationMin < 60
   const isDone = task.status === 'done'
 
   const widthPct = 100 / Math.max(1, totalColumns)
@@ -70,16 +72,29 @@ export function TimeBlock({
     >
       <div
         className={`h-full w-full px-2 flex ${
-          isCompact ? 'items-center gap-1.5 py-0.5' : 'flex-col justify-start pt-1.5 pb-2 gap-0.5'
+          isCompact
+            ? 'items-center gap-1.5 py-0.5'
+            : isMedium
+              ? 'flex-col justify-center py-1 gap-0.5'
+              : 'flex-col justify-start pt-1.5 pb-2 gap-0.5'
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 w-full">
           {!task.is_external_gcal && (
             <TaskCheckbox checked={isDone} onToggle={onToggleDone} size="sm" />
           )}
-          <div className="text-[13px] font-medium leading-tight min-w-0 flex-1 truncate">
+          <div
+            className={`text-[13px] font-medium min-w-0 flex-1 truncate ${
+              isMedium ? 'leading-[1.15]' : 'leading-tight'
+            }`}
+          >
             <HandDrawnStrike text={task.title} checked={isDone} truncate />
           </div>
+          {task.routine_id && (
+            <span title="Repeating routine" className="shrink-0 opacity-70">
+              <Repeat size={10.5} strokeWidth={2.2} style={{ color: 'var(--text-secondary)' }} />
+            </span>
+          )}
           {isCompact && (
             <span
               className="text-[11px] font-medium tabular-nums shrink-0"
@@ -92,9 +107,9 @@ export function TimeBlock({
 
         {!isCompact && startIso && endIso && (
           <div
-            className={`text-[11px] font-medium tabular-nums truncate ${
-              task.is_external_gcal ? '' : 'pl-[21px]'
-            }`}
+            className={`font-medium tabular-nums truncate ${
+              isMedium ? 'text-[10.5px] leading-none' : 'text-[11px] leading-tight'
+            } ${task.is_external_gcal ? '' : 'pl-[21px]'}`}
             style={{ color: 'var(--text-secondary)' }}
           >
             {formatTimeRange(startIso, endIso)} · {formatDuration(durationMin)}

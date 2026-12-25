@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ChevronDown, ChevronRight, Plus, RotateCcw } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus, Shuffle } from 'lucide-react'
 import { CATEGORY_META, type Task } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
 import {
@@ -9,6 +9,7 @@ import {
   getTodayKey
 } from '@renderer/utils/dateUtils'
 import { parseQuickTaskInput } from '@renderer/utils/taskParser'
+import { getDailyQuote } from '@renderer/utils/quotes'
 import { TaskRow } from '@renderer/components/tasks/TaskRow'
 import { DailyScratchpad } from '@renderer/components/notes/DailyScratchpad'
 
@@ -24,14 +25,20 @@ export function TaskSidebar(): React.JSX.Element {
   const anchorDate = useJotStore((s) => s.anchorDate)
   const tasks = useJotStore((s) => s.tasks)
   const createTask = useJotStore((s) => s.createTask)
-  const rolloverOverdueTasks = useJotStore((s) => s.rolloverOverdueTasks)
   const quickAddFocusTick = useJotStore((s) => s.quickAddFocusTick)
+  const dailyQuoteEnabled = useJotStore((s) => s.settings.daily_quote_enabled)
+  const customQuotes = useJotStore((s) => s.settings.custom_quotes)
 
   const [quickInput, setQuickInput] = useState('')
   const [showCompleted, setShowCompleted] = useState(true)
+  const [quoteOffset, setQuoteOffset] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const todayKey = getTodayKey()
+  const dailyQuote = useMemo(
+    () => getDailyQuote(todayKey, customQuotes, quoteOffset),
+    [todayKey, customQuotes, quoteOffset]
+  )
 
   useEffect(() => {
     if (quickAddFocusTick > 0) {
@@ -49,16 +56,7 @@ export function TaskSidebar(): React.JSX.Element {
     return parseQuickTaskInput(quickInput)
   }, [quickInput])
 
-  const overdueTasks = useMemo(
-    () =>
-      tasks.filter(
-        (t) =>
-          t.status === 'todo' && t.due_date !== null && t.due_date < todayKey && !t.is_external_gcal
-      ),
-    [tasks, todayKey]
-  )
-
-  const { todoTasks, doneTasks, upcomingGroups } = useMemo(() => {
+  const { todoTasks, doneTasks, dateGroups } = useMemo(() => {
     const localTasks = tasks.filter((t) => !t.is_external_gcal)
 
     if (activeNav === 'inbox') {
@@ -66,7 +64,35 @@ export function TaskSidebar(): React.JSX.Element {
       return {
         todoTasks: inbox.filter((t) => t.status === 'todo'),
         doneTasks: inbox.filter((t) => t.status === 'done'),
-        upcomingGroups: [] as Array<{ dateKey: string; items: Task[] }>
+        dateGroups: [] as Array<{ dateKey: string; items: Task[] }>
+      }
+    }
+
+    if (activeNav === 'overdue') {
+      const overdue = localTasks.filter((t) => {
+        if (t.status !== 'todo' || t.routine_id) return false
+        const effectiveDate = t.scheduled_start
+          ? formatDateKey(new Date(t.scheduled_start))
+          : t.due_date
+        return effectiveDate !== null && effectiveDate < todayKey
+      })
+      const grouped = new Map<string, Task[]>()
+      for (const task of overdue) {
+        const dateKey = task.scheduled_start
+          ? formatDateKey(new Date(task.scheduled_start))
+          : (task.due_date as string)
+        const list = grouped.get(dateKey) ?? []
+        list.push(task)
+        grouped.set(dateKey, list)
+      }
+      // Most recent overdue dates first (e.g. Yesterday at top)
+      const sortedGroups = Array.from(grouped.entries())
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([dateKey, items]) => ({ dateKey, items }))
+      return {
+        todoTasks: overdue,
+        doneTasks: [],
+        dateGroups: sortedGroups
       }
     }
 
@@ -92,7 +118,7 @@ export function TaskSidebar(): React.JSX.Element {
       return {
         todoTasks: upcoming.filter((t) => t.status === 'todo'),
         doneTasks: [],
-        upcomingGroups: sortedGroups
+        dateGroups: sortedGroups
       }
     }
 
@@ -102,7 +128,7 @@ export function TaskSidebar(): React.JSX.Element {
     return {
       todoTasks: dayTasks.filter((t) => t.status === 'todo'),
       doneTasks: dayTasks.filter((t) => t.status === 'done'),
-      upcomingGroups: [] as Array<{ dateKey: string; items: Task[] }>
+      dateGroups: [] as Array<{ dateKey: string; items: Task[] }>
     }
   }, [tasks, activeNav, anchorDate, todayKey])
 
@@ -123,20 +149,24 @@ export function TaskSidebar(): React.JSX.Element {
   const headingTitle =
     activeNav === 'inbox'
       ? 'Inbox'
-      : activeNav === 'upcoming'
-        ? 'Upcoming'
-        : formatHumanDate(anchorDate)
+      : activeNav === 'overdue'
+        ? 'Overdue'
+        : activeNav === 'upcoming'
+          ? 'Upcoming'
+          : formatHumanDate(anchorDate)
 
   const headingSubtitle =
     activeNav === 'inbox'
       ? 'Unscheduled & unsorted tasks'
-      : activeNav === 'upcoming'
-        ? 'Scheduled & due ahead'
-        : new Date(`${anchorDate}T00:00:00`).toLocaleDateString('en-US', {
-            weekday: 'long',
-            month: 'short',
-            day: 'numeric'
-          })
+      : activeNav === 'overdue'
+        ? 'Unchecked tasks from before today'
+        : activeNav === 'upcoming'
+          ? 'Scheduled & due ahead'
+          : new Date(`${anchorDate}T00:00:00`).toLocaleDateString('en-US', {
+              weekday: 'long',
+              month: 'short',
+              day: 'numeric'
+            })
 
   return (
     <aside
@@ -170,116 +200,117 @@ export function TaskSidebar(): React.JSX.Element {
           {headingSubtitle}
         </p>
 
-        {/* Daily Rollover Banner */}
-        {activeNav === 'today' && overdueTasks.length > 0 && (
+        {/* Quiet Daily Quote (Today view only) */}
+        {activeNav === 'today' && dailyQuoteEnabled && (
           <div
-            className="mt-3 px-3 py-2 rounded-xl flex items-center justify-between gap-2"
-            style={{
-              backgroundColor: 'var(--accent-coral-soft)',
-              border: '1px solid var(--accent-coral-border)'
-            }}
+            className="group relative mt-3 pl-2.5 py-0.5"
+            style={{ borderLeft: '2px solid var(--accent-coral-border)' }}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <RotateCcw size={13} style={{ color: 'var(--accent-coral)' }} className="shrink-0" />
-              <span
-                className="text-xs font-medium truncate"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                {overdueTasks.length} unfinished from earlier
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void rolloverOverdueTasks()}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg shrink-0 cursor-pointer transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--accent-coral)',
-                color: 'var(--accent-coral-fg)'
-              }}
+            <p
+              className="text-[12px] italic leading-relaxed"
+              style={{ color: 'var(--text-secondary)' }}
             >
-              Roll over
-              <ArrowRight size={11} />
-            </button>
+              &ldquo;{dailyQuote.text}&rdquo;
+            </p>
+            <div className="flex items-center justify-between mt-1">
+              <span className="text-[10.5px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                {dailyQuote.author}
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuoteOffset((n) => n + 1)}
+                title="Shuffle quote"
+                className="p-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <Shuffle size={11} />
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Quick Add Form */}
-        <form onSubmit={handleQuickAddSubmit} className="mt-3">
-          <div
-            className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-strong)] transition-all focus-within:border-[var(--accent-coral)] focus-within:ring-2 focus-within:ring-[var(--accent-coral-soft)]"
-            style={{
-              backgroundColor: 'var(--bg-canvas)'
-            }}
-          >
-            <Plus size={15} style={{ color: 'var(--accent-coral)' }} className="shrink-0" />
-            <input
-              id="jot-quick-add-input"
-              ref={inputRef}
-              type="text"
-              value={quickInput}
-              onChange={(e) => setQuickInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.currentTarget.blur()
-                }
-              }}
-              placeholder="Add task... e.g. Write spec 45m #deep"
-              className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--text-muted)]"
-              style={{ color: 'var(--text-primary)' }}
-            />
-            <kbd
-              className="text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0"
+        {/* Quick Add Form (hidden in Overdue view) */}
+        {activeNav !== 'overdue' && (
+          <form onSubmit={handleQuickAddSubmit} className="mt-3">
+            <div
+              className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-strong)]"
               style={{
-                backgroundColor: 'var(--bg-elevated)',
-                color: 'var(--text-muted)'
+                backgroundColor: 'var(--bg-canvas)'
               }}
             >
-              C
-            </kbd>
-          </div>
-
-          {/* Live inline parsed pills */}
-          {parsedPreview && (parsedPreview.tag || parsedPreview.duration_min !== 30) && (
-            <div className="flex items-center gap-1.5 mt-1.5 px-1">
-              <span
-                className="text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums"
+              <Plus size={15} style={{ color: 'var(--accent-coral)' }} className="shrink-0" />
+              <input
+                id="jot-quick-add-input"
+                ref={inputRef}
+                type="text"
+                value={quickInput}
+                onChange={(e) => setQuickInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.currentTarget.blur()
+                  }
+                }}
+                placeholder="Add task... e.g. Write spec 45m #deep"
+                className="flex-1 bg-transparent text-[13px] outline-none focus:outline-none placeholder:text-[var(--text-muted)]"
+                style={{ color: 'var(--text-primary)' }}
+              />
+              <kbd
+                className="text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-secondary)'
+                  color: 'var(--text-muted)'
                 }}
               >
-                {formatDuration(parsedPreview.duration_min)}
-              </span>
-              {parsedPreview.tag && (
+                C
+              </kbd>
+            </div>
+
+            {/* Live inline parsed pills */}
+            {parsedPreview && (parsedPreview.tag || parsedPreview.duration_min !== 30) && (
+              <div className="flex items-center gap-1.5 mt-1.5 px-1">
                 <span
-                  className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded-md"
+                  className="text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums"
                   style={{
                     backgroundColor: 'var(--bg-elevated)',
                     color: 'var(--text-secondary)'
                   }}
                 >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: CATEGORY_META[parsedPreview.category].color }}
-                  />
-                  #{parsedPreview.tag}
+                  {formatDuration(parsedPreview.duration_min)}
                 </span>
-              )}
-            </div>
-          )}
-        </form>
+                {parsedPreview.tag && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded-md"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: CATEGORY_META[parsedPreview.category].color }}
+                    />
+                    #{parsedPreview.tag}
+                  </span>
+                )}
+              </div>
+            )}
+          </form>
+        )}
       </div>
 
       {/* Task List Body */}
-      <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
-        {activeNav === 'upcoming' ? (
-          upcomingGroups.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              No upcoming tasks scheduled yet.
+      <div className="flex-1 overflow-y-auto px-2 pb-3 flex flex-col">
+        {activeNav === 'upcoming' || activeNav === 'overdue' ? (
+          dateGroups.length === 0 ? (
+            <div
+              className="flex-1 flex items-center justify-center px-4 text-center font-display text-[12px] font-medium"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {activeNav === 'overdue' ? 'All clear' : 'No upcoming tasks'}
             </div>
           ) : (
             <div className="space-y-4 px-1">
-              {upcomingGroups.map((group) => (
+              {dateGroups.map((group) => (
                 <div key={group.dateKey}>
                   <div className="flex items-center justify-between px-2 pb-1.5">
                     <span
@@ -297,7 +328,11 @@ export function TaskSidebar(): React.JSX.Element {
                   </div>
                   <div className="space-y-0.5">
                     {group.items.map((task) => (
-                      <TaskRow key={task.id} task={task} />
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        showMoveToToday={activeNav === 'overdue'}
+                      />
                     ))}
                   </div>
                 </div>
@@ -306,7 +341,7 @@ export function TaskSidebar(): React.JSX.Element {
           )
         ) : (
           <>
-            <div className="px-2 pb-1 pt-1 flex items-center justify-between">
+            <div className="px-2 pb-1 pt-1 flex items-center justify-between shrink-0">
               <h2
                 className="font-display font-bold text-[15px] tracking-[-0.02em]"
                 style={{ color: 'var(--text-primary)' }}
@@ -317,19 +352,19 @@ export function TaskSidebar(): React.JSX.Element {
 
             {todoTasks.length === 0 ? (
               <div
-                className="mx-2 my-2 px-4 py-6 rounded-xl text-center text-xs"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  border: '1px dashed var(--border-subtle)',
-                  color: 'var(--text-muted)'
-                }}
+                className={`${
+                  doneTasks.length === 0 ? 'flex-1' : 'py-8'
+                } flex items-center justify-center px-4 text-center font-display text-[12px] font-medium`}
+                style={{ color: 'var(--text-muted)' }}
               >
-                All clear! Press <kbd className="font-mono">C</kbd> to capture a task.
+                All clear
               </div>
             ) : (
-              todoTasks.map((task) => (
-                <TaskRow key={task.id} task={task} showMoveToToday={activeNav === 'inbox'} />
-              ))
+              <div className="space-y-0.5">
+                {todoTasks.map((task) => (
+                  <TaskRow key={task.id} task={task} showMoveToToday={activeNav === 'inbox'} />
+                ))}
+              </div>
             )}
 
             {/* Completed Section */}

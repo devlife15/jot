@@ -1,10 +1,9 @@
 {
   "name": "jot",
   "version": "1.0.0",
-  "description": "An Electron application with React and TypeScript",
+  "description": "Jot: Personal local-first tasks, time-blocking, and Markdown notes",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": "Ayan",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",

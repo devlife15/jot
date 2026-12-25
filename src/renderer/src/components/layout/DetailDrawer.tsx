@@ -1,6 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Calendar, CalendarOff, Check, Clock, Hash, Plus, Trash2, X } from 'lucide-react'
-import { CATEGORY_META, type Subtask, type Task, type TaskCategory } from '@shared/types'
+import {
+  Calendar,
+  CalendarOff,
+  Check,
+  Clock,
+  Hash,
+  Loader2,
+  Pause,
+  Play,
+  Plus,
+  Repeat,
+  Trash2,
+  X
+} from 'lucide-react'
+import {
+  CATEGORY_META,
+  type RecurrenceType,
+  type Subtask,
+  type Task,
+  type TaskCategory
+} from '@shared/types'
+import { formatRecurrenceSummary, getDayOfWeekFromKey, parseDateKeyParts } from '@shared/recurrence'
 import { useJotStore } from '@renderer/store/useJotStore'
 import {
   addDaysToKey,
@@ -8,6 +28,7 @@ import {
   formatDateKey,
   formatDuration,
   formatHumanDate,
+  formatTimeInputValue,
   formatTimeShort,
   getTodayKey,
   minutesFromMidnight
@@ -18,7 +39,7 @@ import { MarkdownEditor } from '@renderer/components/notes/MarkdownEditor'
 const DURATION_PRESETS = [15, 30, 45, 60, 90, 120]
 const CATEGORIES: TaskCategory[] = ['mint', 'lavender', 'sky', 'amber', 'rose']
 
-type ActivePopover = 'date' | 'time' | 'category' | null
+type ActivePopover = 'date' | 'time' | 'category' | 'repeat' | null
 
 export function DetailDrawer(): React.JSX.Element | null {
   const selectedTaskId = useJotStore((s) => s.selectedTaskId)
@@ -30,14 +51,22 @@ export function DetailDrawer(): React.JSX.Element | null {
 
 function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
   const notes = useJotStore((s) => s.notes)
+  const routines = useJotStore((s) => s.routines)
   const selectTask = useJotStore((s) => s.selectTask)
+  const setActiveNav = useJotStore((s) => s.setActiveNav)
   const updateTask = useJotStore((s) => s.updateTask)
   const toggleTaskStatus = useJotStore((s) => s.toggleTaskStatus)
   const deleteTask = useJotStore((s) => s.deleteTask)
-  const ensureTaskNote = useJotStore((s) => s.ensureTaskNote)
   const upsertNote = useJotStore((s) => s.upsertNote)
+  const deleteNote = useJotStore((s) => s.deleteNote)
+  const startFocus = useJotStore((s) => s.startFocus)
+  const createRoutine = useJotStore((s) => s.createRoutine)
+  const toggleRoutineActive = useJotStore((s) => s.toggleRoutineActive)
 
   const taskNote = notes.find((n) => n.kind === 'task' && n.task_id === task.id) ?? null
+  const linkedRoutine = task.routine_id
+    ? (routines.find((r) => r.id === task.routine_id) ?? null)
+    : null
 
   const [titleDraft, setTitleDraft] = useState(task.title)
   const [tagDraft, setTagDraft] = useState(task.tag ?? '')
@@ -56,12 +85,6 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
   }, [titleDraft])
-
-  useEffect(() => {
-    if (!taskNote) {
-      void ensureTaskNote(task.id)
-    }
-  }, [task.id, taskNote, ensureTaskNote])
 
   // Close inline popovers when clicking outside pill strip
   useEffect(() => {
@@ -83,7 +106,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
 
   const isDone = task.status === 'done'
   const todayKey = getTodayKey()
-  const scheduledTimeValue = task.scheduled_start ? formatTimeShort(task.scheduled_start) : ''
+  const scheduledTimeValue = task.scheduled_start ? formatTimeInputValue(task.scheduled_start) : ''
   const categoryMeta = CATEGORY_META[task.category]
 
   const commitTitle = (): void => {
@@ -167,7 +190,44 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     void updateTask({ id: task.id, subtasks: next })
   }
 
+  const baseDateKey = task.due_date ?? todayKey
+  const baseDow = getDayOfWeekFromKey(baseDateKey)
+  const baseDayOfMonth = parseDateKeyParts(baseDateKey).day
+  const baseWeekdayName = [
+    'Sunday',
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday'
+  ][baseDow]
+
+  const handleMakeRoutine = async (recurrenceType: RecurrenceType): Promise<void> => {
+    await createRoutine({
+      title: task.title,
+      category: task.category,
+      tag: task.tag,
+      duration_min: task.duration_min,
+      default_start_time: task.scheduled_start ? formatTimeInputValue(task.scheduled_start) : null,
+      subtasks: task.subtasks.map((st) => st.title),
+      recurrence_type: recurrenceType,
+      interval: 1,
+      weekdays: recurrenceType === 'weekly' ? [baseDow] : [],
+      month_day: recurrenceType === 'monthly' ? baseDayOfMonth : null,
+      start_date: baseDateKey,
+      link_task_id: task.id
+    })
+    setOpenPopover(null)
+  }
+
   const handleSaveTaskNote = (markdown: string): void => {
+    if (!markdown.trim()) {
+      if (taskNote) {
+        void deleteNote(taskNote.id)
+      }
+      return
+    }
     void upsertNote({
       id: taskNote?.id,
       kind: 'task',
@@ -199,32 +259,49 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
         {/* Quiet Floating Top Actions (no header bar or divider) */}
         <div className="flex items-center justify-between px-6 pt-4 pb-1 shrink-0">
           <span
-            className="text-[11px] font-medium transition-opacity"
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium transition-opacity duration-200"
             style={{
               color: 'var(--text-muted)',
               opacity: noteDirty ? 1 : 0.65
             }}
           >
-            {noteDirty
-              ? 'Saving...'
-              : task.is_external_gcal
-                ? 'Google Calendar event'
-                : task.google_event_id
-                  ? 'Synced to Google Calendar'
-                  : ''}
+            {noteDirty ? (
+              <Loader2 size={13} className="animate-spin" aria-label="Saving" />
+            ) : task.is_external_gcal ? (
+              'Google Calendar event'
+            ) : task.google_event_id ? (
+              'Synced to Google Calendar'
+            ) : null}
           </span>
 
           <div className="flex items-center gap-1">
             {!task.is_external_gcal && (
-              <button
-                type="button"
-                onClick={() => void deleteTask(task.id)}
-                title="Delete task"
-                className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <Trash2 size={14} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void startFocus({
+                      taskId: task.id,
+                      title: task.title,
+                      durationMin: task.duration_min
+                    })
+                  }
+                  title={`Start ${formatDuration(task.duration_min)} focus session`}
+                  className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--accent-coral-soft)] hover:text-[var(--accent-coral)]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <Play size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void deleteTask(task.id)}
+                  title="Delete task"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -536,6 +613,127 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                   )}
                 </div>
 
+                {/* Repeat / Routine Pill */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOpenPopover((p) => (p === 'repeat' ? null : 'repeat'))}
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
+                    style={{
+                      backgroundColor:
+                        openPopover === 'repeat'
+                          ? 'var(--bg-active)'
+                          : linkedRoutine
+                            ? 'var(--accent-coral-soft)'
+                            : 'var(--bg-elevated)',
+                      color: linkedRoutine ? 'var(--accent-coral)' : 'var(--text-muted)'
+                    }}
+                  >
+                    <Repeat size={11.5} />
+                    {linkedRoutine ? formatRecurrenceSummary(linkedRoutine) : 'Repeat'}
+                  </button>
+
+                  {openPopover === 'repeat' && (
+                    <div
+                      className="absolute left-0 top-full mt-1.5 z-50 w-[224px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-strong)',
+                        boxShadow: 'var(--shadow-modal)'
+                      }}
+                    >
+                      {linkedRoutine ? (
+                        <>
+                          <div className="px-2.5 py-1.5">
+                            <div
+                              className="text-xs font-semibold"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {formatRecurrenceSummary(linkedRoutine)}
+                            </div>
+                            <div
+                              className="text-[11px] mt-0.5"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {linkedRoutine.active ? 'Active · 14 days ahead' : 'Paused routine'}
+                            </div>
+                          </div>
+                          <div
+                            className="my-1"
+                            style={{ borderTop: '1px solid var(--border-subtle)' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenPopover(null)
+                              selectTask(null)
+                              setActiveNav('routines')
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Repeat size={12} />
+                            Manage in Routines
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void toggleRoutineActive(linkedRoutine.id)
+                              setOpenPopover(null)
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {linkedRoutine.active ? <Pause size={12} /> : <Play size={12} />}
+                            {linkedRoutine.active ? 'Pause routine' : 'Resume routine'}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <div
+                            className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            Make repeating routine
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleMakeRoutine('daily')}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            Every day
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleMakeRoutine('weekdays')}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            Weekdays (Mon–Fri)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleMakeRoutine('weekly')}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            Every {baseWeekdayName}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleMakeRoutine('monthly')}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            Monthly on day {baseDayOfMonth}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {/* Inline Tag Pill */}
                 {editingTag ? (
                   <div
@@ -587,15 +785,13 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
 
           {/* Borderless Markdown Notes directly on the sheet */}
           <div className="flex-1 min-h-[160px] pl-1">
-            {taskNote && (
-              <MarkdownEditor
-                noteKey={`task-note-${task.id}`}
-                initialMarkdown={taskNote.content_md}
-                placeholder={task.is_external_gcal ? 'Add meeting notes...' : 'Add notes...'}
-                onSave={handleSaveTaskNote}
-                onDirtyChange={setNoteDirty}
-              />
-            )}
+            <MarkdownEditor
+              noteKey={`task-note-${task.id}`}
+              initialMarkdown={taskNote?.content_md ?? ''}
+              placeholder={task.is_external_gcal ? 'Add meeting notes...' : 'Add notes...'}
+              onSave={handleSaveTaskNote}
+              onDirtyChange={setNoteDirty}
+            />
           </div>
 
           {/* Minimal Subtasks Section tucked cleanly at bottom */}

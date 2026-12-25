@@ -140,7 +140,7 @@ export function MarkdownEditor({
     }
   })
 
-  // Flush and hydrate when switching notes (noteKey changes)
+  // Flush and hydrate when switching notes (noteKey changes) or when updated externally (e.g. Quick Capture)
   useEffect(() => {
     if (!editor) return
     if (activeKeyRef.current !== noteKey) {
@@ -152,6 +152,13 @@ export function MarkdownEditor({
       editor.commands.setContent(initialMarkdown || '', { emitUpdate: false })
       isHydratingRef.current = false
       onDirtyRef.current?.(false)
+      return
+    }
+    if (pendingMarkdownRef.current === null && initialMarkdown !== lastSavedRef.current) {
+      lastSavedRef.current = initialMarkdown
+      isHydratingRef.current = true
+      editor.commands.setContent(initialMarkdown || '', { emitUpdate: false })
+      isHydratingRef.current = false
     }
   }, [editor, noteKey, initialMarkdown])
 

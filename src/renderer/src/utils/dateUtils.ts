@@ -84,14 +84,28 @@ export function formatHumanDate(dateKey: string): string {
 export function formatTimeShort(isoString: string): string {
   const d = new Date(isoString)
   return d.toLocaleTimeString('en-US', {
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
-    hour12: false
+    hour12: true
   })
 }
 
+export function formatTimeInputValue(isoString: string): string {
+  const d = new Date(isoString)
+  const h = String(d.getHours()).padStart(2, '0')
+  const m = String(d.getMinutes()).padStart(2, '0')
+  return `${h}:${m}`
+}
+
 export function formatTimeRange(startIso: string, endIso: string): string {
-  return `${formatTimeShort(startIso)} – ${formatTimeShort(endIso)}`
+  const startStr = formatTimeShort(startIso)
+  const endStr = formatTimeShort(endIso)
+  const startParts = startStr.split(' ')
+  const endParts = endStr.split(' ')
+  if (startParts.length === 2 && endParts.length === 2 && startParts[1] === endParts[1]) {
+    return `${startParts[0]} – ${endStr}`
+  }
+  return `${startStr} – ${endStr}`
 }
 
 export function formatDuration(minutes: number): string {
@@ -136,5 +150,17 @@ export function snapMinutesTo15(minutes: number): number {
 }
 
 export function formatHourLabel(hour: number): string {
-  return `${String(hour).padStart(2, '0')}:00`
+  const normalized = ((hour % 24) + 24) % 24
+  const period = normalized >= 12 ? 'PM' : 'AM'
+  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12
+  return `${hour12} ${period}`
+}
+
+export function formatMinutesLabel(minutes: number): string {
+  const normalized = ((minutes % (24 * 60)) + 24 * 60) % (24 * 60)
+  const hour24 = Math.floor(normalized / 60)
+  const mins = normalized % 60
+  const period = hour24 >= 12 ? 'PM' : 'AM'
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12
+  return `${hour12}:${String(mins).padStart(2, '0')} ${period}`
 }

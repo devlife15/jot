@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
 import { useJotStore } from '@renderer/store/useJotStore'
 import { formatHumanDate } from '@renderer/utils/dateUtils'
 import { parseQuickTaskInput } from '@renderer/utils/taskParser'
@@ -11,8 +11,8 @@ export function DailyScratchpad(): React.JSX.Element {
   const scratchpadOpen = useJotStore((s) => s.scratchpadOpen)
   const toggleScratchpad = useJotStore((s) => s.toggleScratchpad)
   const notes = useJotStore((s) => s.notes)
-  const ensureDailyNote = useJotStore((s) => s.ensureDailyNote)
   const upsertNote = useJotStore((s) => s.upsertNote)
+  const deleteNote = useJotStore((s) => s.deleteNote)
   const createTask = useJotStore((s) => s.createTask)
   const showToast = useJotStore((s) => s.showToast)
 
@@ -20,17 +20,17 @@ export function DailyScratchpad(): React.JSX.Element {
 
   const dailyNote = notes.find((n) => n.kind === 'daily' && n.daily_date === anchorDate)
 
-  useEffect(() => {
-    if (!dailyNote) {
-      void ensureDailyNote(anchorDate)
-    }
-  }, [anchorDate, dailyNote, ensureDailyNote])
-
   const handleSave = (markdown: string): void => {
+    if (!markdown.trim()) {
+      if (dailyNote) {
+        void deleteNote(dailyNote.id)
+      }
+      return
+    }
     void upsertNote({
       id: dailyNote?.id,
       kind: 'daily',
-      title: `Daily Scratchpad — ${anchorDate}`,
+      title: `Daily Scratchpad - ${anchorDate}`,
       daily_date: anchorDate,
       content_md: markdown,
       tags: dailyNote?.tags ?? ['daily']
@@ -84,8 +84,15 @@ export function DailyScratchpad(): React.JSX.Element {
 
         <div className="flex items-center gap-2 shrink-0">
           {scratchpadOpen && (
-            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {isDirty ? 'Saving...' : 'Saved'}
+            <span
+              title="Saving"
+              className={`inline-flex items-center transition-opacity duration-200 ${
+                isDirty ? 'opacity-100' : 'opacity-0'
+              }`}
+              style={{ color: 'var(--text-muted)' }}
+              aria-hidden={!isDirty}
+            >
+              <Loader2 size={13} className={isDirty ? 'animate-spin' : ''} />
             </span>
           )}
           <span style={{ color: 'var(--text-secondary)' }}>
@@ -98,17 +105,15 @@ export function DailyScratchpad(): React.JSX.Element {
       {scratchpadOpen && (
         <div className="flex-1 flex flex-col min-h-0 px-4 pb-3">
           <div className="flex-1 overflow-y-auto pr-1">
-            {dailyNote && (
-              <MarkdownEditor
-                noteKey={`daily-${anchorDate}`}
-                initialMarkdown={dailyNote.content_md}
-                placeholder="Jot meeting notes, brain dumps, or bullets..."
-                compact
-                onSave={handleSave}
-                onPromoteToTask={handlePromoteToTask}
-                onDirtyChange={setIsDirty}
-              />
-            )}
+            <MarkdownEditor
+              noteKey={`daily-${anchorDate}`}
+              initialMarkdown={dailyNote?.content_md ?? ''}
+              placeholder="Jot meeting notes, brain dumps, or bullets..."
+              compact
+              onSave={handleSave}
+              onPromoteToTask={handlePromoteToTask}
+              onDirtyChange={setIsDirty}
+            />
           </div>
         </div>
       )}

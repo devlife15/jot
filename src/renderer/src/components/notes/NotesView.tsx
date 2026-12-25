@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FileText,
   Hash,
+  Loader2,
   Pin,
   Plus,
   Search,
@@ -207,11 +208,18 @@ export function NotesView(): React.JSX.Element {
               const preview = stripMarkdownPreview(note.content_md)
 
               return (
-                <button
+                <div
                   key={note.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => selectNote(note.id)}
-                  className="relative w-full text-left px-3 py-2.5 rounded-xl transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      selectNote(note.id)
+                    }
+                  }}
+                  className="group relative w-full text-left px-3 py-2.5 rounded-xl transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: isSelected ? 'var(--bg-elevated)' : 'transparent'
                   }}
@@ -222,20 +230,28 @@ export function NotesView(): React.JSX.Element {
                       style={{ backgroundColor: 'var(--accent-coral)' }}
                     />
                   )}
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-1.5">
                     <span
-                      className="text-[13.5px] font-semibold truncate"
+                      className="text-[13.5px] font-semibold truncate flex-1 min-w-0"
                       style={{ color: 'var(--text-primary)' }}
                     >
                       {note.title || 'Untitled Note'}
                     </span>
-                    {note.is_pinned && (
-                      <Pin
-                        size={12}
-                        className="shrink-0"
-                        style={{ color: 'var(--accent-coral)' }}
-                      />
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {note.is_pinned && <Pin size={12} style={{ color: 'var(--accent-coral)' }} />}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void deleteNote(note.id)
+                        }}
+                        title="Delete note"
+                        className="p-1 rounded-md opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
                   </div>
                   <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                     {preview || 'Empty note...'}
@@ -259,7 +275,7 @@ export function NotesView(): React.JSX.Element {
                         })}
                     </span>
                   </div>
-                </button>
+                </div>
               )
             })
           )}
@@ -429,8 +445,15 @@ function NoteEditorPane({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs mr-1" style={{ color: 'var(--text-muted)' }}>
-            {isDirty ? 'Saving...' : 'Saved'}
+          <span
+            title="Saving"
+            className={`inline-flex items-center mr-1 transition-opacity duration-200 ${
+              isDirty ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{ color: 'var(--text-muted)' }}
+            aria-hidden={!isDirty}
+          >
+            <Loader2 size={14} className={isDirty ? 'animate-spin' : ''} />
           </span>
           <button
             type="button"
@@ -444,17 +467,15 @@ function NoteEditorPane({
           >
             <Pin size={15} />
           </button>
-          {note.kind === 'standalone' && (
-            <button
-              type="button"
-              onClick={() => void onDelete(note.id)}
-              title="Delete note"
-              className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <Trash2 size={15} />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void onDelete(note.id)}
+            title="Delete note"
+            className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Trash2 size={15} />
+          </button>
         </div>
       </header>
 

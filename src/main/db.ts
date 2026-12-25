@@ -6,17 +6,23 @@ import type {
   AppSettings,
   CalendarViewMode,
   ColorPalette,
+  CreateRoutineInput,
   CreateTaskInput,
+  CustomQuote,
   Note,
   NoteKind,
+  RecurrenceType,
+  Routine,
   Subtask,
   Task,
   TaskCategory,
   TaskStatus,
   ThemeMode,
+  UpdateRoutineInput,
   UpdateTaskInput,
   UpsertNoteInput
 } from '@shared/types'
+import { addDaysToDateKey, doesRoutineMatchDate } from '@shared/recurrence'
 
 interface TaskRow {
   id: string
@@ -31,6 +37,26 @@ interface TaskRow {
   subtasks: string
   google_event_id: string | null
   is_external_gcal: number
+  routine_id?: string | null
+  occurrence_date?: string | null
+  created_at: string
+  updated_at: string
+}
+
+interface RoutineRow {
+  id: string
+  title: string
+  category: string | null
+  tag: string | null
+  duration_min: number
+  default_start_time: string | null
+  subtasks: string
+  recurrence_type: string
+  interval: number
+  weekdays: string
+  month_day: number | null
+  start_date: string
+  active: number
   created_at: string
   updated_at: string
 }
@@ -85,6 +111,34 @@ function rowToTask(row: TaskRow): Task {
     subtasks: safeParseJson<Subtask[]>(row.subtasks, []),
     google_event_id: row.google_event_id,
     is_external_gcal: row.is_external_gcal === 1,
+    routine_id: row.routine_id ?? null,
+    occurrence_date: row.occurrence_date ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  }
+}
+
+function rowToRoutine(row: RoutineRow): Routine {
+  const recType = row.recurrence_type
+  const recurrence_type: RecurrenceType =
+    recType === 'daily' || recType === 'weekdays' || recType === 'weekly' || recType === 'monthly'
+      ? recType
+      : 'daily'
+
+  return {
+    id: row.id,
+    title: row.title,
+    category: (row.category || 'mint') as TaskCategory,
+    tag: row.tag,
+    duration_min: row.duration_min ?? 30,
+    default_start_time: row.default_start_time ?? null,
+    subtasks: safeParseJson<string[]>(row.subtasks, []),
+    recurrence_type,
+    interval: Math.max(1, row.interval ?? 1),
+    weekdays: safeParseJson<number[]>(row.weekdays, []),
+    month_day: row.month_day ?? null,
+    start_date: row.start_date,
+    active: row.active !== 0,
     created_at: row.created_at,
     updated_at: row.updated_at
   }
@@ -168,6 +222,45 @@ export function initDatabase(): Database.Database {
       google_event_id TEXT,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS routines (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      category TEXT DEFAULT 'mint',
+      tag TEXT,
+      duration_min INTEGER NOT NULL DEFAULT 30,
+      default_start_time TEXT,
+      subtasks TEXT NOT NULL DEFAULT '[]',
+      recurrence_type TEXT NOT NULL DEFAULT 'daily',
+      interval INTEGER NOT NULL DEFAULT 1,
+      weekdays TEXT NOT NULL DEFAULT '[]',
+      month_day INTEGER,
+      start_date TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS routine_skips (
+      routine_id TEXT NOT NULL,
+      occurrence_date TEXT NOT NULL,
+      PRIMARY KEY (routine_id, occurrence_date)
+    );
+  `)
+
+  // Safe schema migration for existing tasks tables
+  const taskCols = db.prepare(`PRAGMA table_info(tasks)`).all() as Array<{ name: string }>
+  const colNames = new Set(taskCols.map((c) => c.name))
+  if (!colNames.has('routine_id')) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN routine_id TEXT`)
+  }
+  if (!colNames.has('occurrence_date')) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN occurrence_date TEXT`)
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_routine_occurrence
+    ON tasks(routine_id, occurrence_date)
+    WHERE routine_id IS NOT NULL AND occurrence_date IS NOT NULL
   `)
 
   seedInitialData(db)
@@ -207,12 +300,15 @@ function seedInitialData(database: Database.Database): void {
     `INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)`
   )
   insertSetting.run('theme', 'dark')
-  insertSetting.run('color_palette', 'monochrome')
+  insertSetting.run('color_palette', 'indigo')
   insertSetting.run('calendar_view', '3day')
   insertSetting.run('gcal_enabled', 'false')
   insertSetting.run('gcal_calendar_id', '')
   insertSetting.run('gcal_sync_token', '')
   insertSetting.run('md_mirror_dir', '')
+  insertSetting.run('notifications_enabled', 'true')
+  insertSetting.run('daily_quote_enabled', 'true')
+  insertSetting.run('custom_quotes', '[]')
   insertSetting.run('initialized', '1')
 
   const insertTask = database.prepare(`
@@ -327,7 +423,7 @@ function seedInitialData(database: Database.Database): void {
   insertNote.run(
     randomUUID(),
     'daily',
-    `Daily Scratchpad — ${todayStr}`,
+    `Daily Scratchpad - ${todayStr}`,
     [
       '### Quick thoughts for today',
       '',
@@ -372,10 +468,10 @@ function seedInitialData(database: Database.Database): void {
       '',
       '## Keyboard Shortcuts',
       '',
-      '- **C** — Focus Quick Add task input',
-      '- **Ctrl/Cmd + K** — Open Command Palette',
-      '- **Ctrl/Cmd + Shift + T** — Promote selected text in Daily Scratchpad to a task',
-      '- **Esc** — Close Detail Drawer or modals',
+      '- **C**: Focus Quick Add task input',
+      '- **Ctrl/Cmd + K**: Open Command Palette',
+      '- **Ctrl/Cmd + Shift + T**: Promote selected text in Daily Scratchpad to a task',
+      '- **Esc**: Close Detail Drawer or modals',
       '',
       '## Time Blocking Tips',
       '',
@@ -495,7 +591,15 @@ export function updateTask(input: UpdateTaskInput): Task {
 }
 
 export function deleteTask(id: string): boolean {
-  const result = getDb().prepare(`DELETE FROM tasks WHERE id = ?`).run(id)
+  const database = getDb()
+  const existing = database.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id) as
+    TaskRow | undefined
+  if (existing?.routine_id && existing.occurrence_date) {
+    database
+      .prepare(`INSERT OR IGNORE INTO routine_skips (routine_id, occurrence_date) VALUES (?, ?)`)
+      .run(existing.routine_id, existing.occurrence_date)
+  }
+  const result = database.prepare(`DELETE FROM tasks WHERE id = ?`).run(id)
   return result.changes > 0
 }
 
@@ -506,7 +610,10 @@ export function rolloverTasks(todayDate: string): Task[] {
       `
       UPDATE tasks
       SET due_date = ?, updated_at = ?
-      WHERE status = 'todo' AND due_date IS NOT NULL AND due_date < ?
+      WHERE status = 'todo'
+        AND routine_id IS NULL
+        AND due_date IS NOT NULL
+        AND due_date < ?
     `
     )
     .run(todayDate, nowIso, todayDate)
@@ -536,7 +643,7 @@ export function getOrCreateDailyNote(date: string): Note {
       ) VALUES (?, 'daily', ?, '', ?, NULL, '["daily"]', 0, ?, ?)
     `
     )
-    .run(id, `Daily Scratchpad — ${date}`, date, nowIso, nowIso)
+    .run(id, `Daily Scratchpad - ${date}`, date, nowIso, nowIso)
 
   const created = getDb().prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow
   return rowToNote(created)
@@ -651,15 +758,27 @@ export function getAllSettings(): AppSettings {
   const rawPalette = map.get('color_palette')
   const colorPalette: ColorPalette =
     rawPalette === 'indigo' ||
-    rawPalette === 'paper' ||
-    rawPalette === 'coral' ||
     rawPalette === 'emerald' ||
-    rawPalette === 'monochrome'
+    rawPalette === 'cobalt' ||
+    rawPalette === 'teal' ||
+    rawPalette === 'violet' ||
+    rawPalette === 'rose' ||
+    rawPalette === 'copper' ||
+    rawPalette === 'coral'
       ? rawPalette
-      : 'monochrome'
+      : 'indigo'
   const rawView = map.get('calendar_view')
   const calendarView: CalendarViewMode =
     rawView === 'day' || rawView === 'week' || rawView === '3day' ? rawView : '3day'
+
+  const rawQuotes = map.get('custom_quotes')
+  const parsedQuotes = rawQuotes ? safeParseJson<CustomQuote[]>(rawQuotes, []) : []
+  const customQuotes = Array.isArray(parsedQuotes)
+    ? parsedQuotes.filter(
+        (q): q is CustomQuote =>
+          Boolean(q) && typeof q.id === 'string' && typeof q.text === 'string'
+      )
+    : []
 
   return {
     theme,
@@ -668,8 +787,33 @@ export function getAllSettings(): AppSettings {
     gcal_calendar_id: map.get('gcal_calendar_id') ?? '',
     gcal_sync_token: map.get('gcal_sync_token') ?? '',
     gcal_enabled: map.get('gcal_enabled') === 'true',
-    md_mirror_dir: map.get('md_mirror_dir') ?? ''
+    md_mirror_dir: map.get('md_mirror_dir') ?? '',
+    notifications_enabled: map.get('notifications_enabled') !== 'false',
+    daily_quote_enabled: map.get('daily_quote_enabled') !== 'false',
+    custom_quotes: customQuotes
   }
+}
+
+export function getNoteById(id: string): Note | null {
+  const row = getDb().prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
+  return row ? rowToNote(row) : null
+}
+
+export function findTaskNote(taskId: string): Note | null {
+  const row = getDb()
+    .prepare(`SELECT * FROM notes WHERE kind = 'task' AND task_id = ?`)
+    .get(taskId) as NoteRow | undefined
+  return row ? rowToNote(row) : null
+}
+
+export async function backupDatabaseToFile(destPath: string): Promise<void> {
+  await getDb().backup(destPath)
+}
+
+export function getSettingKey(key: string): string | null {
+  const row = getDb().prepare(`SELECT value FROM app_settings WHERE key = ?`).get(key) as
+    SettingRow | undefined
+  return row ? row.value : null
 }
 
 export function setSetting(key: string, value: string): AppSettings {
@@ -811,10 +955,40 @@ export function unscheduleTaskFromRemoteDelete(taskId: string): void {
     .run(nowIso, taskId)
 }
 
-export function deleteExternalGCalEvent(googleEventId: string): void {
-  getDb()
-    .prepare(`DELETE FROM tasks WHERE google_event_id = ? AND is_external_gcal = 1`)
-    .run(googleEventId)
+export function deleteExternalGCalEvent(googleEventId: string): number {
+  const escaped = googleEventId.replace(/[\\%_]/g, (ch) => `\\${ch}`)
+  const result = getDb()
+    .prepare(
+      `
+      DELETE FROM tasks
+      WHERE is_external_gcal = 1
+        AND (google_event_id = ? OR google_event_id LIKE ? ESCAPE '\\')
+    `
+    )
+    .run(googleEventId, `${escaped}\\_%`)
+  return result.changes
+}
+
+export function clearAllExternalGCalEvents(): number {
+  const result = getDb().prepare(`DELETE FROM tasks WHERE is_external_gcal = 1`).run()
+  return result.changes
+}
+
+export function pruneStaleExternalGCalEvents(activeGoogleIds: Set<string>): number {
+  const database = getDb()
+  const rows = database
+    .prepare(`SELECT id, google_event_id FROM tasks WHERE is_external_gcal = 1`)
+    .all() as Array<{ id: string; google_event_id: string | null }>
+
+  let removed = 0
+  const deleteStmt = database.prepare(`DELETE FROM tasks WHERE id = ?`)
+  for (const row of rows) {
+    if (!row.google_event_id || !activeGoogleIds.has(row.google_event_id)) {
+      deleteStmt.run(row.id)
+      removed += 1
+    }
+  }
+  return removed
 }
 
 export function listScheduledUnsyncedLocalTasks(): Task[] {
@@ -872,4 +1046,380 @@ export function countGCalOutbox(): number {
 
 export function clearGCalOutbox(): void {
   getDb().prepare(`DELETE FROM gcal_outbox`).run()
+}
+
+// ============================================================================
+// Routines (Recurring Tasks) & 14-Day Auto-Materialization
+// ============================================================================
+
+const ROUTINE_HORIZON_DAYS = 14
+
+function buildScheduledRangeFromDateAndTime(
+  dateKey: string,
+  time24: string | null,
+  durationMin: number
+): { scheduled_start: string | null; scheduled_end: string | null } {
+  if (!time24) {
+    return { scheduled_start: null, scheduled_end: null }
+  }
+  const [hh, mm] = time24.split(':').map(Number)
+  if (Number.isNaN(hh) || Number.isNaN(mm)) {
+    return { scheduled_start: null, scheduled_end: null }
+  }
+  const [y, m, d] = dateKey.split('-').map(Number)
+  const start = new Date(y, m - 1, d, hh, mm, 0, 0)
+  const end = new Date(start.getTime() + Math.max(15, durationMin) * 60_000)
+  return {
+    scheduled_start: start.toISOString(),
+    scheduled_end: end.toISOString()
+  }
+}
+
+export interface MaterializeResult {
+  created: Task[]
+  deleted: Task[]
+  updated: Task[]
+}
+
+export function listRoutines(): Routine[] {
+  const rows = getDb()
+    .prepare(`SELECT * FROM routines ORDER BY active DESC, created_at ASC`)
+    .all() as RoutineRow[]
+  return rows.map(rowToRoutine)
+}
+
+export function getRoutineById(id: string): Routine | null {
+  const row = getDb().prepare(`SELECT * FROM routines WHERE id = ?`).get(id) as
+    RoutineRow | undefined
+  return row ? rowToRoutine(row) : null
+}
+
+export function materializeRoutines(horizonDays = ROUTINE_HORIZON_DAYS): MaterializeResult {
+  const database = getDb()
+  const todayKey = formatLocalDate(new Date())
+  const nowIso = new Date().toISOString()
+  const created: Task[] = []
+  const deleted: Task[] = []
+
+  // 1. Auto-skip missed uncompleted routine tasks strictly before today
+  const missedRows = database
+    .prepare(
+      `
+      SELECT * FROM tasks
+      WHERE routine_id IS NOT NULL
+        AND status = 'todo'
+        AND (
+          (occurrence_date IS NOT NULL AND occurrence_date < ?)
+          OR (occurrence_date IS NULL AND due_date IS NOT NULL AND due_date < ?)
+        )
+    `
+    )
+    .all(todayKey, todayKey) as TaskRow[]
+
+  for (const row of missedRows) {
+    deleted.push(rowToTask(row))
+    database.prepare(`DELETE FROM tasks WHERE id = ?`).run(row.id)
+  }
+
+  // Clean up old skip entries before today
+  database.prepare(`DELETE FROM routine_skips WHERE occurrence_date < ?`).run(todayKey)
+
+  // 2. Materialize active routines for today .. today + (horizonDays - 1)
+  const routines = listRoutines().filter((r) => r.active)
+  const skipStmt = database.prepare(
+    `SELECT 1 FROM routine_skips WHERE routine_id = ? AND occurrence_date = ?`
+  )
+  const existingStmt = database.prepare(
+    `SELECT id FROM tasks WHERE routine_id = ? AND occurrence_date = ?`
+  )
+  const insertStmt = database.prepare(`
+    INSERT INTO tasks (
+      id, title, status, category, tag, duration_min,
+      due_date, scheduled_start, scheduled_end, subtasks,
+      google_event_id, is_external_gcal, routine_id, occurrence_date,
+      created_at, updated_at
+    ) VALUES (?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)
+  `)
+
+  for (const routine of routines) {
+    for (let offset = 0; offset < horizonDays; offset += 1) {
+      const occDate = addDaysToDateKey(todayKey, offset)
+      if (!doesRoutineMatchDate(routine, occDate)) continue
+      if (skipStmt.get(routine.id, occDate)) continue
+      if (existingStmt.get(routine.id, occDate)) continue
+
+      const id = randomUUID()
+      const range = buildScheduledRangeFromDateAndTime(
+        occDate,
+        routine.default_start_time,
+        routine.duration_min
+      )
+      const freshSubtasks: Subtask[] = routine.subtasks
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((title) => ({ id: randomUUID(), title, done: false }))
+
+      insertStmt.run(
+        id,
+        routine.title,
+        routine.category,
+        routine.tag,
+        routine.duration_min,
+        occDate,
+        range.scheduled_start,
+        range.scheduled_end,
+        JSON.stringify(freshSubtasks),
+        routine.id,
+        occDate,
+        nowIso,
+        nowIso
+      )
+
+      const row = database.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id) as TaskRow
+      created.push(rowToTask(row))
+    }
+  }
+
+  return { created, deleted, updated: [] }
+}
+
+export function createRoutine(input: CreateRoutineInput): {
+  routine: Routine
+  changes: MaterializeResult
+} {
+  const database = getDb()
+  const id = randomUUID()
+  const nowIso = new Date().toISOString()
+  const todayKey = formatLocalDate(new Date())
+  const startDate = input.start_date || todayKey
+  const category = input.category ?? 'mint'
+  const durationMin = Math.max(15, input.duration_min ?? 30)
+  const interval = Math.max(1, Math.floor(input.interval ?? 1))
+  const subtasks = (input.subtasks ?? []).map((s) => s.trim()).filter(Boolean)
+  const weekdays = input.weekdays ?? []
+  const monthDay = input.month_day ?? null
+  const active = input.active !== false ? 1 : 0
+
+  database
+    .prepare(
+      `
+      INSERT INTO routines (
+        id, title, category, tag, duration_min, default_start_time,
+        subtasks, recurrence_type, interval, weekdays, month_day,
+        start_date, active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    )
+    .run(
+      id,
+      input.title.trim(),
+      category,
+      input.tag ?? null,
+      durationMin,
+      input.default_start_time ?? null,
+      JSON.stringify(subtasks),
+      input.recurrence_type,
+      interval,
+      JSON.stringify(weekdays),
+      monthDay,
+      startDate,
+      active,
+      nowIso,
+      nowIso
+    )
+
+  // If promoting an existing task into a routine, link that task as its occurrence
+  if (input.link_task_id) {
+    const existingTask = getTaskById(input.link_task_id)
+    if (existingTask && !existingTask.is_external_gcal) {
+      const occDate = existingTask.due_date ?? todayKey
+      database
+        .prepare(
+          `
+          UPDATE tasks
+          SET routine_id = ?, occurrence_date = ?, due_date = COALESCE(due_date, ?), updated_at = ?
+          WHERE id = ?
+        `
+        )
+        .run(id, occDate, occDate, nowIso, existingTask.id)
+    }
+  }
+
+  const routine = getRoutineById(id)!
+  const changes = materializeRoutines()
+  return { routine, changes }
+}
+
+export function updateRoutine(input: UpdateRoutineInput): {
+  routine: Routine
+  changes: MaterializeResult
+} {
+  const database = getDb()
+  const current = getRoutineById(input.id)
+  if (!current) {
+    throw new Error(`Routine not found: ${input.id}`)
+  }
+
+  const nowIso = new Date().toISOString()
+  const todayKey = formatLocalDate(new Date())
+
+  const nextTitle = input.title !== undefined ? input.title.trim() || current.title : current.title
+  const nextCategory = input.category ?? current.category
+  const nextTag = input.tag !== undefined ? input.tag : current.tag
+  const nextDuration =
+    input.duration_min !== undefined ? Math.max(15, input.duration_min) : current.duration_min
+  const nextStartTime =
+    input.default_start_time !== undefined ? input.default_start_time : current.default_start_time
+  const nextSubtasks =
+    input.subtasks !== undefined
+      ? input.subtasks.map((s) => s.trim()).filter(Boolean)
+      : current.subtasks
+  const nextRecType = input.recurrence_type ?? current.recurrence_type
+  const nextInterval =
+    input.interval !== undefined ? Math.max(1, Math.floor(input.interval)) : current.interval
+  const nextWeekdays = input.weekdays !== undefined ? input.weekdays : current.weekdays
+  const nextMonthDay = input.month_day !== undefined ? input.month_day : current.month_day
+  const nextStartDate = input.start_date ?? current.start_date
+  const nextActive = input.active !== undefined ? input.active : current.active
+
+  database
+    .prepare(
+      `
+      UPDATE routines
+      SET title = ?, category = ?, tag = ?, duration_min = ?, default_start_time = ?,
+          subtasks = ?, recurrence_type = ?, interval = ?, weekdays = ?, month_day = ?,
+          start_date = ?, active = ?, updated_at = ?
+      WHERE id = ?
+    `
+    )
+    .run(
+      nextTitle,
+      nextCategory,
+      nextTag,
+      nextDuration,
+      nextStartTime,
+      JSON.stringify(nextSubtasks),
+      nextRecType,
+      nextInterval,
+      JSON.stringify(nextWeekdays),
+      nextMonthDay,
+      nextStartDate,
+      nextActive ? 1 : 0,
+      nowIso,
+      input.id
+    )
+
+  const updatedRoutine = getRoutineById(input.id)!
+  const deleted: Task[] = []
+  const updated: Task[] = []
+
+  // Sync future uncompleted occurrences (>= today)
+  const futureRows = database
+    .prepare(
+      `
+      SELECT * FROM tasks
+      WHERE routine_id = ?
+        AND status = 'todo'
+        AND occurrence_date IS NOT NULL
+        AND occurrence_date >= ?
+    `
+    )
+    .all(input.id, todayKey) as TaskRow[]
+
+  if (!updatedRoutine.active) {
+    // Paused -> clear future uncompleted instances
+    for (const row of futureRows) {
+      deleted.push(rowToTask(row))
+      database.prepare(`DELETE FROM tasks WHERE id = ?`).run(row.id)
+    }
+  } else {
+    for (const row of futureRows) {
+      const task = rowToTask(row)
+      const occDate = task.occurrence_date!
+      if (!doesRoutineMatchDate(updatedRoutine, occDate)) {
+        deleted.push(task)
+        database.prepare(`DELETE FROM tasks WHERE id = ?`).run(task.id)
+        continue
+      }
+
+      const timeChanged = input.default_start_time !== undefined || input.duration_min !== undefined
+      const range = timeChanged
+        ? buildScheduledRangeFromDateAndTime(
+            occDate,
+            updatedRoutine.default_start_time,
+            updatedRoutine.duration_min
+          )
+        : { scheduled_start: task.scheduled_start, scheduled_end: task.scheduled_end }
+
+      // Only overwrite subtasks if none have been checked off on this instance
+      const hasCheckedSubtask = task.subtasks.some((st) => st.done)
+      const syncedSubtasks: Subtask[] = hasCheckedSubtask
+        ? task.subtasks
+        : updatedRoutine.subtasks.map((title) => ({ id: randomUUID(), title, done: false }))
+
+      database
+        .prepare(
+          `
+          UPDATE tasks
+          SET title = ?, category = ?, tag = ?, duration_min = ?,
+              scheduled_start = ?, scheduled_end = ?, subtasks = ?, updated_at = ?
+          WHERE id = ?
+        `
+        )
+        .run(
+          updatedRoutine.title,
+          updatedRoutine.category,
+          updatedRoutine.tag,
+          updatedRoutine.duration_min,
+          range.scheduled_start,
+          range.scheduled_end,
+          JSON.stringify(syncedSubtasks),
+          nowIso,
+          task.id
+        )
+
+      const refreshed = database.prepare(`SELECT * FROM tasks WHERE id = ?`).get(task.id) as TaskRow
+      updated.push(rowToTask(refreshed))
+    }
+  }
+
+  // Re-run materializer for newly matching dates (and clear skips if schedule changed)
+  const mat = materializeRoutines()
+  return {
+    routine: updatedRoutine,
+    changes: {
+      created: mat.created,
+      deleted: [...deleted, ...mat.deleted],
+      updated
+    }
+  }
+}
+
+export function deleteRoutine(id: string): { ok: boolean; deletedTasks: Task[] } {
+  const database = getDb()
+  const todayKey = formatLocalDate(new Date())
+
+  const futureRows = database
+    .prepare(
+      `
+      SELECT * FROM tasks
+      WHERE routine_id = ?
+        AND status = 'todo'
+        AND (occurrence_date IS NULL OR occurrence_date >= ?)
+    `
+    )
+    .all(id, todayKey) as TaskRow[]
+
+  const deletedTasks = futureRows.map(rowToTask)
+  for (const task of deletedTasks) {
+    database.prepare(`DELETE FROM tasks WHERE id = ?`).run(task.id)
+  }
+
+  // Detach remaining historical/completed tasks so their history & notes stay intact
+  database
+    .prepare(`UPDATE tasks SET routine_id = NULL, occurrence_date = NULL WHERE routine_id = ?`)
+    .run(id)
+  database.prepare(`DELETE FROM routine_skips WHERE routine_id = ?`).run(id)
+  const result = database.prepare(`DELETE FROM routines WHERE id = ?`).run(id)
+  return { ok: result.changes > 0, deletedTasks }
 }

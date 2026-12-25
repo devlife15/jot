@@ -4,10 +4,13 @@ import { LeftRail } from '@renderer/components/layout/LeftRail'
 import { TaskSidebar } from '@renderer/components/layout/TaskSidebar'
 import { CalendarGrid } from '@renderer/components/layout/CalendarGrid'
 import { DetailDrawer } from '@renderer/components/layout/DetailDrawer'
+import { FocusPopover } from '@renderer/components/layout/FocusPopover'
 import { SettingsModal } from '@renderer/components/layout/SettingsModal'
 import { Toast } from '@renderer/components/layout/Toast'
 import { NotesView } from '@renderer/components/notes/NotesView'
 import { DeskpadCalendar } from '@renderer/components/calendar/DeskpadCalendar'
+import { WeeklyPlanner } from '@renderer/components/planner/WeeklyPlanner'
+import { RoutinesView } from '@renderer/components/routines/RoutinesView'
 import { CommandPalette } from '@renderer/components/command/CommandPalette'
 import { DragGhost } from '@renderer/components/calendar/DragGhost'
 
@@ -27,12 +30,14 @@ export default function App(): React.JSX.Element {
   const hydrate = useJotStore((s) => s.hydrate)
   const setGCalStatus = useJotStore((s) => s.setGCalStatus)
   const reloadTasks = useJotStore((s) => s.reloadTasks)
+  const reloadNotes = useJotStore((s) => s.reloadNotes)
+  const setFocusState = useJotStore((s) => s.setFocusState)
 
   useEffect(() => {
     void hydrate()
   }, [hydrate])
 
-  // Subscribe to Main Process Google Calendar sync events
+  // Subscribe to Main Process sync, notes, and focus timer push events
   useEffect(() => {
     const unsubStatus = window.api.gcal.onStatusChanged((status) => {
       setGCalStatus(status)
@@ -40,11 +45,19 @@ export default function App(): React.JSX.Element {
     const unsubTasks = window.api.gcal.onTasksChanged(() => {
       void reloadTasks()
     })
+    const unsubNotes = window.api.notes.onNotesChanged(() => {
+      void reloadNotes()
+    })
+    const unsubFocus = window.api.focus.onStateChanged((focus) => {
+      setFocusState(focus)
+    })
     return () => {
       unsubStatus()
       unsubTasks()
+      unsubNotes()
+      unsubFocus()
     }
-  }, [setGCalStatus, reloadTasks])
+  }, [setGCalStatus, reloadTasks, reloadNotes, setFocusState])
 
   // Blur active input/editor when clicking non-editable areas (like select-none task rows or calendar blocks)
   useEffect(() => {
@@ -83,6 +96,10 @@ export default function App(): React.JSX.Element {
           state.setSettingsOpen(false)
           return
         }
+        if (state.focusPopoverOpen) {
+          state.setFocusPopoverOpen(false)
+          return
+        }
         if (state.selectedTaskId) {
           state.selectTask(null)
           return
@@ -111,7 +128,13 @@ export default function App(): React.JSX.Element {
         if (state.selectedTaskId) {
           state.selectTask(null)
         }
-        if (state.activeNav === 'notes' || state.activeNav === 'calendar') {
+        if (
+          state.activeNav === 'notes' ||
+          state.activeNav === 'calendar' ||
+          state.activeNav === 'planner' ||
+          state.activeNav === 'routines' ||
+          state.activeNav === 'overdue'
+        ) {
           state.setActiveNav('today')
         }
         if (!state.sidebarOpen) {
@@ -152,6 +175,10 @@ export default function App(): React.JSX.Element {
         <NotesView />
       ) : activeNav === 'calendar' ? (
         <DeskpadCalendar />
+      ) : activeNav === 'planner' ? (
+        <WeeklyPlanner />
+      ) : activeNav === 'routines' ? (
+        <RoutinesView />
       ) : (
         <div className="flex flex-1 h-full min-w-0 overflow-hidden">
           {sidebarOpen && <TaskSidebar />}
@@ -161,6 +188,7 @@ export default function App(): React.JSX.Element {
 
       {/* Overlays */}
       <DetailDrawer />
+      <FocusPopover />
       <CommandPalette />
       <SettingsModal />
       <DragGhost />

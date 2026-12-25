@@ -11,6 +11,7 @@ import type {
 } from '@shared/types'
 import {
   applyRemoteGCalUpdateToTask,
+  clearAllExternalGCalEvents,
   clearGCalOutbox,
   countGCalOutbox,
   deleteExternalGCalEvent,
@@ -21,6 +22,7 @@ import {
   getTaskById,
   listGCalOutbox,
   listScheduledUnsyncedLocalTasks,
+  pruneStaleExternalGCalEvents,
   setSetting,
   setTaskGoogleEventId,
   unscheduleTaskFromRemoteDelete,
@@ -48,20 +50,26 @@ function getKeyFilePath(): string {
   return join(app.getPath('userData'), 'gcal-key.json')
 }
 
-function readServiceAccountInfo(): { hasKeyFile: boolean; email: string | null } {
+function readServiceAccountCredentials(): ServiceAccountJson | null {
   const keyPath = getKeyFilePath()
-  if (!existsSync(keyPath)) {
-    return { hasKeyFile: false, email: null }
-  }
+  if (!existsSync(keyPath)) return null
   try {
     const raw = JSON.parse(readFileSync(keyPath, 'utf-8')) as ServiceAccountJson
     if (raw.client_email && raw.private_key) {
-      return { hasKeyFile: true, email: raw.client_email }
+      return raw
     }
-    return { hasKeyFile: false, email: null }
+    return null
   } catch {
-    return { hasKeyFile: false, email: null }
+    return null
   }
+}
+
+function readServiceAccountInfo(): { hasKeyFile: boolean; email: string | null } {
+  const creds = readServiceAccountCredentials()
+  if (creds?.client_email) {
+    return { hasKeyFile: true, email: creds.client_email }
+  }
+  return { hasKeyFile: false, email: null }
 }
 
 function invalidateClient(): void {
@@ -69,15 +77,16 @@ function invalidateClient(): void {
 }
 
 function getCalendarClient(): calendar_v3.Calendar | null {
-  const keyPath = getKeyFilePath()
-  if (!existsSync(keyPath)) return null
   if (cachedClient) return cachedClient
+  const creds = readServiceAccountCredentials()
+  if (!creds?.client_email || !creds.private_key) return null
 
-  const googleAuth = new auth.GoogleAuth({
-    keyFile: keyPath,
+  const jwtClient = new auth.JWT({
+    email: creds.client_email,
+    key: creds.private_key,
     scopes: CALENDAR_SCOPES
   })
-  cachedClient = calendar({ version: 'v3', auth: googleAuth })
+  cachedClient = calendar({ version: 'v3', auth: jwtClient })
   return cachedClient
 }
 
@@ -446,8 +455,13 @@ async function flushOutbox(client: calendar_v3.Calendar, calendarId: string): Pr
   }
 }
 
-function applyInboundEvents(events: calendar_v3.Schema$Event[]): boolean {
+function applyInboundEvents(
+  events: calendar_v3.Schema$Event[],
+  isFullSync: boolean
+): { mutated: boolean; needsFullResync: boolean } {
   let mutated = false
+  let needsFullResync = false
+  const activeExternalIds = new Set<string>()
 
   for (const ev of events) {
     if (!ev.id) continue
@@ -458,15 +472,24 @@ function applyInboundEvents(events: calendar_v3.Schema$Event[]): boolean {
     const existingTask = matchedByEventId ?? matchedByProp
 
     if (ev.status === 'cancelled') {
-      if (existingTask) {
-        if (existingTask.is_external_gcal) {
-          deleteExternalGCalEvent(ev.id)
-          mutated = true
-        } else if (existingTask.scheduled_start || existingTask.google_event_id) {
-          unscheduleTaskFromRemoteDelete(existingTask.id)
-          mutated = true
-        }
+      // Remove exact external event OR any expanded recurring instances (<seriesId>_*)
+      if (deleteExternalGCalEvent(ev.id) > 0) {
+        mutated = true
       }
+      if (
+        existingTask &&
+        !existingTask.is_external_gcal &&
+        (existingTask.scheduled_start || existingTask.google_event_id)
+      ) {
+        unscheduleTaskFromRemoteDelete(existingTask.id)
+        mutated = true
+      }
+      continue
+    }
+
+    // Incremental sync returns unexpanded recurring masters; trigger a full window reconcile
+    if (!isFullSync && Array.isArray(ev.recurrence) && ev.recurrence.length > 0) {
+      needsFullResync = true
       continue
     }
 
@@ -501,6 +524,7 @@ function applyInboundEvents(events: calendar_v3.Schema$Event[]): boolean {
         mutated = true
       }
     } else {
+      activeExternalIds.add(ev.id)
       upsertExternalGCalEvent({
         googleEventId: ev.id,
         title: rawTitle,
@@ -513,7 +537,11 @@ function applyInboundEvents(events: calendar_v3.Schema$Event[]): boolean {
     }
   }
 
-  return mutated
+  if (isFullSync && pruneStaleExternalGCalEvents(activeExternalIds) > 0) {
+    mutated = true
+  }
+
+  return { mutated, needsFullResync }
 }
 
 async function fetchEventsIncrementalOrFull(
@@ -603,6 +631,7 @@ export async function syncNow(): Promise<GCalSyncStatus> {
     }
 
     // 3. Pull inbound events (incremental via syncToken, with HTTP 410 full recovery)
+    let isFullSync = isInitialSync
     let result: { events: calendar_v3.Schema$Event[]; nextSyncToken: string | null }
     try {
       result = await fetchEventsIncrementalOrFull(client, calendarId, settings.gcal_sync_token)
@@ -610,13 +639,26 @@ export async function syncNow(): Promise<GCalSyncStatus> {
       if (extractHttpStatus(err) === 410) {
         // Expired syncToken -> clear and perform clean full sync (-30d to +90d)
         setSetting('gcal_sync_token', '')
+        isFullSync = true
         result = await fetchEventsIncrementalOrFull(client, calendarId, '')
       } else {
         throw err
       }
     }
 
-    const didMutate = applyInboundEvents(result.events)
+    const applied = applyInboundEvents(result.events, isFullSync)
+    let didMutate = applied.mutated
+
+    if (applied.needsFullResync) {
+      setSetting('gcal_sync_token', '')
+      const fullResult = await fetchEventsIncrementalOrFull(client, calendarId, '')
+      const fullApplied = applyInboundEvents(fullResult.events, true)
+      didMutate = didMutate || fullApplied.mutated
+      if (fullResult.nextSyncToken) {
+        result.nextSyncToken = fullResult.nextSyncToken
+      }
+    }
+
     if (result.nextSyncToken) {
       setSetting('gcal_sync_token', result.nextSyncToken)
     }
@@ -635,6 +677,13 @@ export async function syncNow(): Promise<GCalSyncStatus> {
   }
 
   return getGCalSyncStatus()
+}
+
+export async function fullResyncNow(): Promise<GCalSyncStatus> {
+  clearAllExternalGCalEvents()
+  setSetting('gcal_sync_token', '')
+  broadcastTasksChanged()
+  return syncNow()
 }
 
 export function startGCalPoller(): void {

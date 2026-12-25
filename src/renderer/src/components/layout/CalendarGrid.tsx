@@ -7,6 +7,7 @@ import {
   formatDateKey,
   formatDuration,
   formatHourLabel,
+  formatMinutesLabel,
   formatMonthYear,
   formatWeekdayShort,
   getCalendarDays,
@@ -104,12 +105,6 @@ function computeOverlapLayout(tasks: Task[]): PositionedBlock[] {
   flushCluster()
 
   return result
-}
-
-function formatMinutesLabel(minutes: number): string {
-  const h = Math.floor(minutes / 60) % 24
-  const m = minutes % 60
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
 
 export function CalendarGrid(): React.JSX.Element {
@@ -529,7 +524,7 @@ export function CalendarGrid(): React.JSX.Element {
         }}
       >
         {/* Time Gutter Spacer */}
-        <div className="w-[58px] shrink-0" />
+        <div className="w-[62px] shrink-0" />
 
         <div
           className="flex-1 grid"
@@ -564,7 +559,7 @@ export function CalendarGrid(): React.JSX.Element {
                   }}
                 >
                   <span
-                    className="font-display font-medium text-[24px] leading-none tabular-nums relative z-10"
+                    className="font-display font-semibold text-[19px] leading-none tabular-nums relative z-10"
                     style={{
                       color: isToday ? 'var(--accent-coral)' : 'var(--text-primary)'
                     }}
@@ -598,7 +593,7 @@ export function CalendarGrid(): React.JSX.Element {
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden relative">
         <div className="flex relative" style={{ height: `${TOTAL_GRID_HEIGHT}px` }}>
           {/* Left Hour Labels Gutter */}
-          <div className="w-[58px] shrink-0 relative select-none">
+          <div className="w-[62px] shrink-0 relative select-none">
             {HOURS.map((hour) => (
               <div
                 key={hour}
