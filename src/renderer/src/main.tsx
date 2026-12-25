@@ -12,10 +12,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { QuickCaptureModal } from './components/tasks/QuickCaptureModal'
+import { initSoundEngine } from './utils/sound'
 
 const isQuickCapture = window.location.hash === '#quick-capture'
 if (isQuickCapture) {
   document.documentElement.classList.add('jot-quick-capture')
+} else {
+  initSoundEngine()
 }
 
 createRoot(document.getElementById('root')!).render(
