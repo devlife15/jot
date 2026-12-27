@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import type { CalendarViewMode, Task } from '@shared/types'
+import type { CalendarViewMode, Task, TaskCategory } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
 import {
   createScheduledRange,
@@ -35,9 +35,10 @@ interface PositionedBlock {
 }
 
 interface PreviewSlot {
+  mode: 'drop' | 'move' | 'resize'
   taskId: string | null
   title: string
-  category: Task['category']
+  category: TaskCategory
   dateKey: string
   startMinutes: number
   durationMin: number
@@ -218,6 +219,7 @@ export function CalendarGrid(): React.JSX.Element {
       const hit = hitTestGrid(e.clientX, e.clientY, 12)
       if (hit) {
         setPreviewSlot({
+          mode: 'drop',
           taskId: draggingTask.task.id,
           title: draggingTask.task.title,
           category: draggingTask.task.category ?? 'mint',
@@ -287,9 +289,10 @@ export function CalendarGrid(): React.JSX.Element {
       const hit = hitTestGrid(moveEvent.clientX, moveEvent.clientY, grabOffsetY)
       if (hit) {
         latestSlot = {
+          mode: 'move',
           taskId: task.id,
           title: task.title,
-          category: task.category,
+          category: task.category ?? 'mint',
           dateKey: hit.dateKey,
           startMinutes: hit.startMinutes,
           durationMin
@@ -346,9 +349,10 @@ export function CalendarGrid(): React.JSX.Element {
     let latestDuration = initialDurationMin
 
     setPreviewSlot({
+      mode: 'resize',
       taskId: task.id,
       title: task.title,
-      category: task.category,
+      category: task.category ?? 'mint',
       dateKey,
       startMinutes,
       durationMin: initialDurationMin
@@ -360,9 +364,10 @@ export function CalendarGrid(): React.JSX.Element {
       const maxDuration = 24 * 60 - startMinutes
       latestDuration = Math.max(15, Math.min(maxDuration, initialDurationMin + deltaMinutes))
       setPreviewSlot({
+        mode: 'resize',
         taskId: task.id,
         title: task.title,
-        category: task.category,
+        category: task.category ?? 'mint',
         dateKey,
         startMinutes,
         durationMin: latestDuration
@@ -691,63 +696,76 @@ export function CalendarGrid(): React.JSX.Element {
                   ))}
 
                   {/* Scheduled Time Blocks */}
-                  {blocks.map((block) => (
-                    <TimeBlock
-                      key={block.task.id}
-                      task={block.task}
-                      startMinutes={block.startMinutes}
-                      durationMin={block.durationMin}
-                      columnIndex={block.columnIndex}
-                      totalColumns={block.totalColumns}
-                      isSelected={selectedTaskId === block.task.id}
-                      isBeingManipulated={previewSlot?.taskId === block.task.id}
-                      onSelect={() => {
-                        if (suppressNextClickRef.current) return
-                        selectTask(block.task.id)
-                      }}
-                      onToggleDone={() => void toggleTaskStatus(block.task.id)}
-                      onStartMove={(e) => handleStartBlockMove(block.task, block.durationMin, e)}
-                      onStartResize={(e) =>
-                        handleStartBlockResize(
-                          block.task,
-                          dateKey,
-                          block.startMinutes,
-                          block.durationMin,
-                          e
-                        )
-                      }
-                    />
-                  ))}
+                  {blocks.map((block) => {
+                    const isResizing =
+                      previewSlot?.mode === 'resize' && previewSlot.taskId === block.task.id
+                    const effectiveDuration = isResizing
+                      ? previewSlot.durationMin
+                      : block.durationMin
 
-                  {/* Live Snapped Preview Block (Drag Drop / Move / Resize) */}
-                  {previewSlot && previewSlot.dateKey === dateKey && (
-                    <div
-                      className="pointer-events-none absolute left-[3px] right-[3px] rounded-lg px-2 py-1 z-40 flex flex-col justify-between"
-                      style={{
-                        top: `${(previewSlot.startMinutes / 60) * HOUR_HEIGHT + 1}px`,
-                        height: `${Math.max(22, (previewSlot.durationMin / 60) * HOUR_HEIGHT - 2)}px`,
-                        backgroundColor: `var(--block-${previewSlot.category}-bg)`,
-                        outline: `1.5px dashed var(--block-${previewSlot.category}-dot)`
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <span
-                          className="text-[12px] font-semibold truncate"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {previewSlot.title}
-                        </span>
-                        <span
-                          className="text-[11px] font-semibold tabular-nums shrink-0"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {formatMinutesLabel(previewSlot.startMinutes)} –{' '}
-                          {formatMinutesLabel(previewSlot.startMinutes + previewSlot.durationMin)} (
-                          {formatDuration(previewSlot.durationMin)})
-                        </span>
+                    return (
+                      <TimeBlock
+                        key={block.task.id}
+                        task={block.task}
+                        startMinutes={block.startMinutes}
+                        durationMin={effectiveDuration}
+                        columnIndex={block.columnIndex}
+                        totalColumns={block.totalColumns}
+                        isSelected={selectedTaskId === block.task.id}
+                        isBeingManipulated={
+                          previewSlot?.mode !== 'resize' && previewSlot?.taskId === block.task.id
+                        }
+                        isResizing={isResizing}
+                        onSelect={() => {
+                          if (suppressNextClickRef.current) return
+                          selectTask(block.task.id)
+                        }}
+                        onToggleDone={() => void toggleTaskStatus(block.task.id)}
+                        onStartMove={(e) => handleStartBlockMove(block.task, block.durationMin, e)}
+                        onStartResize={(e) =>
+                          handleStartBlockResize(
+                            block.task,
+                            dateKey,
+                            block.startMinutes,
+                            block.durationMin,
+                            e
+                          )
+                        }
+                      />
+                    )
+                  })}
+
+                  {/* Live Snapped Preview Block (Drag Drop / Move) */}
+                  {previewSlot &&
+                    previewSlot.mode !== 'resize' &&
+                    previewSlot.dateKey === dateKey && (
+                      <div
+                        className="pointer-events-none absolute left-[3px] right-[3px] rounded-lg px-2 py-1 z-40 flex flex-col justify-between"
+                        style={{
+                          top: `${(previewSlot.startMinutes / 60) * HOUR_HEIGHT + 1}px`,
+                          height: `${Math.max(22, (previewSlot.durationMin / 60) * HOUR_HEIGHT - 2)}px`,
+                          backgroundColor: `var(--block-${previewSlot.category}-bg)`,
+                          outline: `1.5px dashed var(--block-${previewSlot.category}-dot)`
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span
+                            className="text-[12px] font-semibold truncate"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {previewSlot.title}
+                          </span>
+                          <span
+                            className="text-[11px] font-semibold tabular-nums shrink-0"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {formatMinutesLabel(previewSlot.startMinutes)} –{' '}
+                            {formatMinutesLabel(previewSlot.startMinutes + previewSlot.durationMin)}{' '}
+                            ({formatDuration(previewSlot.durationMin)})
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
                   {/* Double-Click Inline Quick Block Creator */}
                   {quickCreate && quickCreate.dateKey === dateKey && (

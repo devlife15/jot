@@ -12,6 +12,7 @@ interface TimeBlockProps {
   totalColumns: number
   isSelected: boolean
   isBeingManipulated: boolean
+  isResizing?: boolean
   onSelect: () => void
   onToggleDone: () => void
   onStartMove: (e: React.PointerEvent<HTMLDivElement>) => void
@@ -26,6 +27,7 @@ export function TimeBlock({
   totalColumns,
   isSelected,
   isBeingManipulated,
+  isResizing = false,
   onSelect,
   onToggleDone,
   onStartMove,
@@ -47,7 +49,10 @@ export function TimeBlock({
   const bgVar = task.is_external_gcal ? 'var(--block-gcal-bg)' : `var(--block-${blockCategory}-bg)`
 
   const startIso = task.scheduled_start
-  const endIso = task.scheduled_end
+  const endIso =
+    isResizing && startIso
+      ? new Date(new Date(startIso).getTime() + durationMin * 60_000).toISOString()
+      : task.scheduled_end
 
   return (
     <div
@@ -65,10 +70,15 @@ export function TimeBlock({
         width: `calc(${widthPct}% - 6px)`,
         backgroundColor: bgVar,
         border: task.is_external_gcal ? `1px dashed ${borderVar}` : `1px solid ${borderVar}`,
-        outline: isSelected ? `1.5px solid var(--accent-coral)` : 'none',
-        zIndex: isBeingManipulated ? 35 : isSelected ? 25 : 15,
-        opacity: isBeingManipulated ? 0.38 : isDone ? 0.72 : 1,
-        cursor: task.is_external_gcal ? 'pointer' : 'grab'
+        outline: isResizing
+          ? `1.5px solid var(--block-${blockCategory}-dot)`
+          : isSelected
+            ? `1.5px solid var(--accent-coral)`
+            : 'none',
+        boxShadow: isResizing ? 'var(--shadow-ghost)' : 'none',
+        zIndex: isResizing ? 40 : isBeingManipulated ? 35 : isSelected ? 25 : 15,
+        opacity: isResizing ? 1 : isBeingManipulated ? 0.38 : isDone ? 0.72 : 1,
+        cursor: isResizing ? 'ns-resize' : task.is_external_gcal ? 'pointer' : 'grab'
       }}
     >
       <div
