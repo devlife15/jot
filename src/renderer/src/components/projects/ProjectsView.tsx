@@ -16,13 +16,16 @@ import {
 import { CATEGORY_META, type Project, type Task } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
 import {
+  formatDateSpan,
   formatDuration,
   formatHumanDate,
   formatTimeShort,
-  getTodayKey
+  getTodayKey,
+  isMultiDayTask
 } from '@renderer/utils/dateUtils'
 import { parseQuickTaskInput } from '@renderer/utils/taskParser'
 import { HandDrawnStrike, TaskCheckbox } from '@renderer/components/tasks/HandDrawnStrike'
+import { DatePickerPopover } from '@renderer/components/ui/DatePickerPopover'
 
 const PROJECT_COLORS = [
   '#6366F1', // Electric Indigo
@@ -111,6 +114,7 @@ export function ProjectsView(): React.JSX.Element {
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState(PROJECT_COLORS[0])
   const [newTargetDate, setNewTargetDate] = useState('')
+  const [newDateAnchor, setNewDateAnchor] = useState<HTMLElement | null>(null)
   const [showCompletedProjects, setShowCompletedProjects] = useState(false)
 
   const statsByProject = useMemo(() => {
@@ -232,17 +236,28 @@ export function ProjectsView(): React.JSX.Element {
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1">
-              <input
-                type="date"
-                value={newTargetDate}
-                onChange={(e) => setNewTargetDate(e.target.value)}
+              <button
+                type="button"
+                onClick={(e) => setNewDateAnchor((prev) => (prev ? null : e.currentTarget))}
                 title="Optional target date"
-                className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] tabular-nums outline-none"
+                className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium cursor-pointer transition-colors hover:bg-[var(--bg-active)]"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-secondary)',
+                  color: newTargetDate ? 'var(--text-primary)' : 'var(--text-muted)',
                   border: '1px solid var(--border-subtle)'
                 }}
+              >
+                <Calendar size={12} className="shrink-0" />
+                <span className="truncate">
+                  {newTargetDate ? formatHumanDate(newTargetDate) : 'Target date'}
+                </span>
+              </button>
+              <DatePickerPopover
+                open={Boolean(newDateAnchor)}
+                anchorEl={newDateAnchor}
+                onClose={() => setNewDateAnchor(null)}
+                value={newTargetDate || null}
+                onChange={(dateKey) => setNewTargetDate(dateKey ?? '')}
               />
               <button
                 type="submit"
@@ -438,10 +453,11 @@ function ProjectWorkspace({ project }: { project: Project }): React.JSX.Element 
   const [quickInput, setQuickInput] = useState('')
   const [showCompleted, setShowCompleted] = useState(true)
   const [openPicker, setOpenPicker] = useState<'color' | 'date' | null>(null)
+  const [dateAnchor, setDateAnchor] = useState<HTMLElement | null>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!openPicker) return
+    if (openPicker !== 'color') return
     const onPointerDown = (e: PointerEvent): void => {
       if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
         setOpenPicker(null)
@@ -621,54 +637,36 @@ function ProjectWorkspace({ project }: { project: Project }): React.JSX.Element 
           <div className="relative">
             <button
               type="button"
-              onClick={() => setOpenPicker((p) => (p === 'date' ? null : 'date'))}
+              onClick={(e) => {
+                if (openPicker === 'date') {
+                  setOpenPicker(null)
+                  setDateAnchor(null)
+                } else {
+                  setDateAnchor(e.currentTarget)
+                  setOpenPicker('date')
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium cursor-pointer hover:bg-[var(--bg-active)]"
               style={{
-                backgroundColor: 'var(--bg-elevated)',
+                backgroundColor: openPicker === 'date' ? 'var(--bg-active)' : 'var(--bg-elevated)',
                 color: project.target_date ? 'var(--text-primary)' : 'var(--text-muted)'
               }}
             >
               <Calendar size={11.5} />
               {project.target_date ? `Due ${formatHumanDate(project.target_date)}` : 'Target date'}
             </button>
-            {openPicker === 'date' && (
-              <div
-                className="absolute left-0 top-full mt-1.5 z-40 w-[196px] p-2 rounded-xl space-y-1.5 animate-modal-in"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-strong)',
-                  boxShadow: 'var(--shadow-modal)'
-                }}
-              >
-                <input
-                  type="date"
-                  value={project.target_date ?? ''}
-                  onChange={(e) => {
-                    void updateProject({ id: project.id, target_date: e.target.value || null })
-                    setOpenPicker(null)
-                  }}
-                  className="w-full px-2 py-1 rounded-lg text-xs tabular-nums outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    color: 'var(--text-primary)',
-                    border: '1px solid var(--border-subtle)'
-                  }}
-                />
-                {project.target_date && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void updateProject({ id: project.id, target_date: null })
-                      setOpenPicker(null)
-                    }}
-                    className="w-full text-left px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    Clear target date
-                  </button>
-                )}
-              </div>
-            )}
+            <DatePickerPopover
+              open={openPicker === 'date'}
+              anchorEl={dateAnchor}
+              onClose={() => {
+                setOpenPicker(null)
+                setDateAnchor(null)
+              }}
+              value={project.target_date}
+              onChange={(dateKey) => {
+                void updateProject({ id: project.id, target_date: dateKey })
+              }}
+            />
           </div>
 
           {/* Live Progress Summary */}
@@ -819,13 +817,17 @@ function ProjectTaskItem({
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium"
                 style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-secondary)',
-                  border: '1px solid var(--border-subtle)'
+                  backgroundColor: isMultiDayTask(task)
+                    ? 'var(--accent-coral-soft)'
+                    : 'var(--bg-elevated)',
+                  color: isMultiDayTask(task) ? 'var(--accent-coral)' : 'var(--text-secondary)',
+                  border: isMultiDayTask(task) ? 'none' : '1px solid var(--border-subtle)'
                 }}
               >
                 <Calendar size={10} />
-                {formatHumanDate(task.due_date)}
+                {isMultiDayTask(task) && task.end_date
+                  ? formatDateSpan(task.due_date, task.end_date)
+                  : formatHumanDate(task.due_date)}
               </span>
             )}
 

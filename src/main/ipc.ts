@@ -1,10 +1,12 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { writeFileSync } from 'fs'
 import type {
+  CreateHabitInput,
   CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
   QuickCapturePayload,
+  UpdateHabitInput,
   UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
@@ -12,9 +14,11 @@ import type {
 } from '@shared/types'
 import {
   backupDatabaseToFile,
+  createHabit,
   createProject,
   createRoutine,
   createTask,
+  deleteHabit,
   deleteNote,
   deleteProject,
   deleteRoutine,
@@ -25,6 +29,8 @@ import {
   getOrCreateTaskNote,
   getSettingKey,
   getTaskById,
+  listHabitLogs,
+  listHabits,
   listNotes,
   listProjects,
   listRoutines,
@@ -32,7 +38,9 @@ import {
   materializeRoutines,
   type MaterializeResult,
   rolloverTasks,
+  setHabitLog,
   setSetting,
+  updateHabit,
   updateProject,
   updateRoutine,
   updateTask,
@@ -174,6 +182,16 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('projects:create', (_event, input: CreateProjectInput) => createProject(input))
   ipcMain.handle('projects:update', (_event, input: UpdateProjectInput) => updateProject(input))
   ipcMain.handle('projects:delete', (_event, id: string) => deleteProject(id))
+
+  // Habits & Logs
+  ipcMain.handle('habits:list', () => listHabits())
+  ipcMain.handle('habits:create', (_event, input: CreateHabitInput) => createHabit(input))
+  ipcMain.handle('habits:update', (_event, input: UpdateHabitInput) => updateHabit(input))
+  ipcMain.handle('habits:delete', (_event, id: string) => deleteHabit(id))
+  ipcMain.handle('habits:listLogs', () => listHabitLogs())
+  ipcMain.handle('habits:setLog', (_event, habitId: string, logDate: string, value: number) =>
+    setHabitLog(habitId, logDate, value)
+  )
 
   // Notes (with .md mirror hooks)
   ipcMain.handle('notes:list', () => listNotes())
@@ -325,6 +343,8 @@ export function registerIpcHandlers(): void {
         tasks: listTasks(),
         projects: listProjects(),
         routines: listRoutines(),
+        habits: listHabits(),
+        habit_logs: listHabitLogs(),
         notes: listNotes()
       }
       writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf-8')

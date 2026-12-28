@@ -12,6 +12,7 @@ import { DeskpadCalendar } from '@renderer/components/calendar/DeskpadCalendar'
 import { WeeklyPlanner } from '@renderer/components/planner/WeeklyPlanner'
 import { ProjectsView } from '@renderer/components/projects/ProjectsView'
 import { RoutinesView } from '@renderer/components/routines/RoutinesView'
+import { HabitsView } from '@renderer/components/habits/HabitsView'
 import { CommandPalette } from '@renderer/components/command/CommandPalette'
 import { DragGhost } from '@renderer/components/calendar/DragGhost'
 
@@ -89,6 +90,9 @@ export default function App(): React.JSX.Element {
 
       // Escape -> Close overlays in priority order, or blur active input/editor
       if (e.key === 'Escape') {
+        if (document.querySelector('[data-floating-popover="true"]')) {
+          return
+        }
         if (state.commandPaletteOpen) {
           state.setCommandPaletteOpen(false)
           return
@@ -135,6 +139,7 @@ export default function App(): React.JSX.Element {
           state.activeNav === 'planner' ||
           state.activeNav === 'projects' ||
           state.activeNav === 'routines' ||
+          state.activeNav === 'habits' ||
           state.activeNav === 'overdue'
         ) {
           state.setActiveNav('today')
@@ -183,6 +188,8 @@ export default function App(): React.JSX.Element {
         <ProjectsView />
       ) : activeNav === 'routines' ? (
         <RoutinesView />
+      ) : activeNav === 'habits' ? (
+        <HabitsView />
       ) : (
         <div className="flex flex-1 h-full min-w-0 overflow-hidden">
           {sidebarOpen && <TaskSidebar />}

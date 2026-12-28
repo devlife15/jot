@@ -4,7 +4,9 @@ import type { CalendarViewMode, Task, TaskCategory } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
 import {
   createScheduledRange,
+  diffDaysBetweenKeys,
   formatDateKey,
+  formatDateSpan,
   formatDuration,
   formatHourLabel,
   formatMinutesLabel,
@@ -12,6 +14,7 @@ import {
   formatWeekdayShort,
   getCalendarDays,
   getTodayKey,
+  isMultiDayTask,
   minutesFromMidnight,
   snapMinutesTo15
 } from '@renderer/utils/dateUtils'
@@ -22,6 +25,7 @@ import {
   HOUR_HEIGHT
 } from '@renderer/components/calendar/CurrentTimeLine'
 import { TimeBlock } from '@renderer/components/calendar/TimeBlock'
+import { HandDrawnStrike, TaskCheckbox } from '@renderer/components/tasks/HandDrawnStrike'
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i)
 const TOTAL_GRID_HEIGHT = 24 * HOUR_HEIGHT
@@ -244,6 +248,7 @@ export function CalendarGrid(): React.JSX.Element {
         void updateTask({
           id: draggingTask.task.id,
           due_date: hit.dateKey,
+          end_date: null,
           ...range
         })
       }
@@ -410,6 +415,64 @@ export function CalendarGrid(): React.JSX.Element {
     return map
   }, [tasks, visibleDayKeys])
 
+  // Pack multi-day tasks overlapping visibleDays into horizontal all-day lanes
+  const multiDaySpanningBars = useMemo(() => {
+    if (visibleDayKeys.length === 0) return { bars: [], laneCount: 0 }
+    const firstKey = visibleDayKeys[0]
+    const lastKey = visibleDayKeys[visibleDayKeys.length - 1]
+    const totalCols = visibleDayKeys.length
+
+    const overlapping = tasks
+      .filter(
+        (t) =>
+          !t.is_external_gcal &&
+          isMultiDayTask(t) &&
+          (t.due_date as string) <= lastKey &&
+          (t.end_date as string) >= firstKey
+      )
+      .sort((a, b) => {
+        const cmp = (a.due_date as string).localeCompare(b.due_date as string)
+        if (cmp !== 0) return cmp
+        return (b.end_date as string).localeCompare(a.end_date as string)
+      })
+
+    const laneEndCols: number[] = []
+    const bars: Array<{
+      task: Task
+      startCol: number
+      endCol: number
+      lane: number
+      continuesLeft: boolean
+      continuesRight: boolean
+    }> = []
+
+    for (const task of overlapping) {
+      const startDate = task.due_date as string
+      const endDate = task.end_date as string
+      const startCol = Math.max(0, diffDaysBetweenKeys(firstKey, startDate))
+      const endCol = Math.min(totalCols - 1, diffDaysBetweenKeys(firstKey, endDate))
+
+      let lane = laneEndCols.findIndex((lastEnd) => lastEnd < startCol)
+      if (lane === -1) {
+        lane = laneEndCols.length
+        laneEndCols.push(endCol)
+      } else {
+        laneEndCols[lane] = endCol
+      }
+
+      bars.push({
+        task,
+        startCol,
+        endCol,
+        lane,
+        continuesLeft: startDate < firstKey,
+        continuesRight: endDate > lastKey
+      })
+    }
+
+    return { bars, laneCount: laneEndCols.length }
+  }, [tasks, visibleDayKeys])
+
   const handleColumnDoubleClick = (dateKey: string, e: React.MouseEvent<HTMLDivElement>): void => {
     const rect = e.currentTarget.getBoundingClientRect()
     const relY = e.clientY - rect.top
@@ -540,7 +603,7 @@ export function CalendarGrid(): React.JSX.Element {
 
       {/* Sticky Day Column Headers */}
       <div
-        className="flex shrink-0 select-none"
+        className="flex shrink-0 select-none pr-[6px]"
         style={{
           borderBottom: '1px solid var(--border-subtle)',
           backgroundColor: 'var(--bg-canvas)'
@@ -608,6 +671,95 @@ export function CalendarGrid(): React.JSX.Element {
           })}
         </div>
       </div>
+
+      {/* Auto-Hiding Multi-Day / All-Day Spanning Strip */}
+      {multiDaySpanningBars.laneCount > 0 && (
+        <div
+          className="flex shrink-0 select-none pr-[6px]"
+          style={{
+            borderBottom: '1px solid var(--border-subtle)',
+            backgroundColor: 'var(--bg-canvas)'
+          }}
+        >
+          <div
+            className="w-[66px] shrink-0 flex items-center justify-end pr-2.5 text-[10px] font-medium uppercase tracking-wider"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            All-day
+          </div>
+
+          <div
+            className="flex-1 relative"
+            style={{ height: `${multiDaySpanningBars.laneCount * 28 + 8}px` }}
+          >
+            {/* Matching subtle vertical column dividers */}
+            <div
+              className="absolute inset-0 grid pointer-events-none"
+              style={{ gridTemplateColumns: `repeat(${visibleDays.length}, minmax(0, 1fr))` }}
+            >
+              {visibleDays.map((day) => (
+                <div
+                  key={formatDateKey(day)}
+                  style={{ borderLeft: '1px solid var(--grid-line)' }}
+                />
+              ))}
+            </div>
+
+            {multiDaySpanningBars.bars.map((bar) => {
+              const totalCols = visibleDays.length
+              const leftPct = (bar.startCol / totalCols) * 100
+              const widthPct = ((bar.endCol - bar.startCol + 1) / totalCols) * 100
+              const isDone = bar.task.status === 'done'
+              const isSelected = selectedTaskId === bar.task.id
+              const bgVar = bar.task.category
+                ? `var(--block-${bar.task.category}-bg)`
+                : 'var(--accent-coral-soft)'
+
+              return (
+                <div
+                  key={bar.task.id}
+                  onClick={() => selectTask(bar.task.id)}
+                  className={`absolute flex items-center gap-1.5 px-2 cursor-pointer transition-opacity ${
+                    bar.continuesLeft && bar.continuesRight
+                      ? 'rounded-none'
+                      : bar.continuesLeft
+                        ? 'rounded-r-md'
+                        : bar.continuesRight
+                          ? 'rounded-l-md'
+                          : 'rounded-md'
+                  }`}
+                  style={{
+                    top: `${bar.lane * 28 + 4}px`,
+                    height: '24px',
+                    left: `calc(${leftPct}% + ${bar.continuesLeft ? 0 : 4}px)`,
+                    width: `calc(${widthPct}% - ${(bar.continuesLeft ? 0 : 4) + (bar.continuesRight ? 0 : 4)}px)`,
+                    backgroundColor: bgVar,
+                    outline: isSelected ? '1.5px solid var(--accent-coral)' : 'none',
+                    opacity: isDone ? 0.68 : 1
+                  }}
+                >
+                  <TaskCheckbox
+                    checked={isDone}
+                    onToggle={() => void toggleTaskStatus(bar.task.id)}
+                    size="sm"
+                  />
+                  <div className="text-[12px] font-medium truncate flex-1 min-w-0 leading-none">
+                    <HandDrawnStrike text={bar.task.title} checked={isDone} truncate />
+                  </div>
+                  {bar.task.due_date && bar.task.end_date && (
+                    <span
+                      className="text-[10px] font-medium tabular-nums shrink-0 opacity-80"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {formatDateSpan(bar.task.due_date, bar.task.end_date)}
+                    </span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Scrollable 24-Hour Time Grid */}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden relative">

@@ -3,10 +3,13 @@ import { ChevronDown, ChevronRight, Plus, Shuffle } from 'lucide-react'
 import { CATEGORY_META, type Task } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
 import {
+  doesTaskCoverDate,
   formatDateKey,
   formatDuration,
   formatHumanDate,
-  getTodayKey
+  getTodayKey,
+  isMultiDayTask,
+  isTaskOverdue
 } from '@renderer/utils/dateUtils'
 import { parseQuickTaskInput } from '@renderer/utils/taskParser'
 import { getDailyQuote } from '@renderer/utils/quotes'
@@ -14,10 +17,7 @@ import { TaskRow } from '@renderer/components/tasks/TaskRow'
 import { DailyScratchpad } from '@renderer/components/notes/DailyScratchpad'
 
 function isTaskOnDate(task: Task, dateKey: string): boolean {
-  if (task.scheduled_start) {
-    return formatDateKey(new Date(task.scheduled_start)) === dateKey
-  }
-  return task.due_date === dateKey
+  return doesTaskCoverDate(task, dateKey)
 }
 
 export function TaskSidebar(): React.JSX.Element {
@@ -69,18 +69,14 @@ export function TaskSidebar(): React.JSX.Element {
     }
 
     if (activeNav === 'overdue') {
-      const overdue = localTasks.filter((t) => {
-        if (t.status !== 'todo' || t.routine_id) return false
-        const effectiveDate = t.scheduled_start
-          ? formatDateKey(new Date(t.scheduled_start))
-          : t.due_date
-        return effectiveDate !== null && effectiveDate < todayKey
-      })
+      const overdue = localTasks.filter((t) => isTaskOverdue(t, todayKey))
       const grouped = new Map<string, Task[]>()
       for (const task of overdue) {
-        const dateKey = task.scheduled_start
-          ? formatDateKey(new Date(task.scheduled_start))
-          : (task.due_date as string)
+        const dateKey = isMultiDayTask(task)
+          ? (task.end_date as string)
+          : task.scheduled_start
+            ? formatDateKey(new Date(task.scheduled_start))
+            : (task.due_date as string)
         const list = grouped.get(dateKey) ?? []
         list.push(task)
         grouped.set(dateKey, list)
@@ -98,6 +94,9 @@ export function TaskSidebar(): React.JSX.Element {
 
     if (activeNav === 'upcoming') {
       const upcoming = localTasks.filter((t) => {
+        if (isMultiDayTask(t)) {
+          return (t.end_date as string) >= todayKey
+        }
         const effectiveDate = t.scheduled_start
           ? formatDateKey(new Date(t.scheduled_start))
           : t.due_date
@@ -105,9 +104,13 @@ export function TaskSidebar(): React.JSX.Element {
       })
       const grouped = new Map<string, Task[]>()
       for (const task of upcoming) {
-        const dateKey = task.scheduled_start
-          ? formatDateKey(new Date(task.scheduled_start))
-          : (task.due_date as string)
+        const dateKey = isMultiDayTask(task)
+          ? (task.due_date as string) >= todayKey
+            ? (task.due_date as string)
+            : todayKey
+          : task.scheduled_start
+            ? formatDateKey(new Date(task.scheduled_start))
+            : (task.due_date as string)
         const list = grouped.get(dateKey) ?? []
         list.push(task)
         grouped.set(dateKey, list)
@@ -366,7 +369,12 @@ export function TaskSidebar(): React.JSX.Element {
             ) : (
               <div className="space-y-0.5">
                 {todoTasks.map((task) => (
-                  <TaskRow key={task.id} task={task} showMoveToToday={activeNav === 'inbox'} />
+                  <TaskRow
+                    key={task.id}
+                    task={task}
+                    showMoveToToday={activeNav === 'inbox'}
+                    contextDate={activeNav === 'today' ? anchorDate : undefined}
+                  />
                 ))}
               </div>
             )}
@@ -386,7 +394,11 @@ export function TaskSidebar(): React.JSX.Element {
                 {showCompleted && (
                   <div className="mt-1 space-y-0.5">
                     {doneTasks.map((task) => (
-                      <TaskRow key={task.id} task={task} />
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        contextDate={activeNav === 'today' ? anchorDate : undefined}
+                      />
                     ))}
                   </div>
                 )}

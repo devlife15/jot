@@ -54,6 +54,7 @@ function renderTaskMarkdown(task: Task, attachedNote: Note | null): string {
     task.tag ? `tag: ${escapeYaml(task.tag)}` : null,
     task.duration_min ? `duration_min: ${task.duration_min}` : null,
     task.due_date ? `due_date: ${task.due_date}` : null,
+    task.end_date ? `end_date: ${task.end_date}` : null,
     task.scheduled_start ? `scheduled_start: ${escapeYaml(task.scheduled_start)}` : null,
     task.scheduled_end ? `scheduled_end: ${escapeYaml(task.scheduled_end)}` : null,
     `updated_at: ${escapeYaml(task.updated_at)}`,

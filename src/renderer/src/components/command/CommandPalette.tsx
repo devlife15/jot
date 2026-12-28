@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Columns3,
   FileText,
+  Flame,
   FolderKanban,
   History,
   Moon,
@@ -248,6 +249,17 @@ function CommandPaletteDialog(): React.JSX.Element {
         run: () => {
           close()
           setActiveNav('routines')
+        }
+      },
+      {
+        id: 'act-habits',
+        group: 'Actions',
+        title: 'Open Habits Tracker',
+        subtitle: 'Year heatmap, monthly scribble calendar & weekly check-ins',
+        icon: Flame,
+        run: () => {
+          close()
+          setActiveNav('habits')
         }
       },
       {

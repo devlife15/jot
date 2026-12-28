@@ -16,12 +16,17 @@ import { useJotStore } from '@renderer/store/useJotStore'
 import {
   addDaysToKey,
   createScheduledRange,
+  diffDaysBetweenKeys,
   formatDateKey,
+  formatDateSpan,
   formatDuration,
   formatTimeShort,
   formatWeekdayShort,
   getCalendarDays,
+  getTaskSpanInfo,
   getTodayKey,
+  isMultiDayTask,
+  isTaskOverdue,
   minutesFromMidnight
 } from '@renderer/utils/dateUtils'
 import { parseQuickTaskInput } from '@renderer/utils/taskParser'
@@ -181,11 +186,24 @@ export function WeeklyPlanner(): React.JSX.Element {
         continue
       }
 
-      if (task.status === 'todo' && !task.routine_id && effDate < todayKey) {
+      if (isTaskOverdue(task, todayKey)) {
         overdue.push(task)
       }
 
-      if (weekSet.has(effDate)) {
+      if (isMultiDayTask(task)) {
+        const start = task.due_date as string
+        const end = task.end_date as string
+        let matchedAny = false
+        for (const key of weekDayKeys) {
+          if (key >= start && key <= end) {
+            byDay.get(key)?.push(task)
+            matchedAny = true
+          }
+        }
+        if (matchedAny && task.status === 'todo') {
+          totalWeekMinutes += task.duration_min ?? 0
+        }
+      } else if (weekSet.has(effDate)) {
         byDay.get(effDate)?.push(task)
         if (task.status === 'todo') {
           totalWeekMinutes += task.duration_min ?? 0
@@ -238,6 +256,7 @@ export function WeeklyPlanner(): React.JSX.Element {
         void updateTask({
           id: task.id,
           due_date: null,
+          end_date: null,
           scheduled_start: null,
           scheduled_end: null
         })
@@ -255,7 +274,15 @@ export function WeeklyPlanner(): React.JSX.Element {
         void updateTask({
           id: task.id,
           due_date: target,
+          end_date: null,
           ...range
+        })
+      } else if (isMultiDayTask(task) && task.due_date && task.end_date) {
+        const spanDays = diffDaysBetweenKeys(task.due_date, task.end_date)
+        void updateTask({
+          id: task.id,
+          due_date: target,
+          end_date: addDaysToKey(target, spanDays)
         })
       } else {
         void updateTask({
@@ -721,8 +748,9 @@ export function WeeklyPlanner(): React.JSX.Element {
                     {/* Local Task Cards */}
                     {dayTasks.map((task) => (
                       <PlannerTaskCard
-                        key={task.id}
+                        key={`${dateKey}-${task.id}`}
                         task={task}
+                        dateKey={dateKey}
                         isSelected={selectedTaskId === task.id}
                         isDragging={dragState?.task.id === task.id}
                         onPointerDown={(e) => beginCardDrag(task, e)}
@@ -796,6 +824,7 @@ export function WeeklyPlanner(): React.JSX.Element {
 
 interface PlannerTaskCardProps {
   task: Task
+  dateKey?: string
   isSelected: boolean
   isDragging: boolean
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
@@ -805,6 +834,7 @@ interface PlannerTaskCardProps {
 
 function PlannerTaskCard({
   task,
+  dateKey,
   isSelected,
   isDragging,
   onPointerDown,
@@ -819,11 +849,14 @@ function PlannerTaskCard({
   const linkedProject = task.project_id
     ? (projects.find((p) => p.id === task.project_id) ?? null)
     : null
+  const isMultiDay = isMultiDayTask(task)
+  const spanInfo = dateKey ? getTaskSpanInfo(task, dateKey) : null
   const hasMeta = Boolean(
     task.duration_min ||
     task.tag ||
     task.category ||
     linkedProject ||
+    isMultiDay ||
     task.scheduled_start ||
     task.routine_id
   )
@@ -884,6 +917,21 @@ function PlannerTaskCard({
                     style={{ backgroundColor: linkedProject.color }}
                   />
                   <span className="truncate">{linkedProject.name}</span>
+                </span>
+              )}
+
+              {isMultiDay && task.due_date && task.end_date && (
+                <span
+                  title={formatDateSpan(task.due_date, task.end_date)}
+                  className="text-[10px] font-semibold tabular-nums px-1.5 py-0.25 rounded"
+                  style={{
+                    backgroundColor: 'var(--accent-coral-soft)',
+                    color: 'var(--accent-coral)'
+                  }}
+                >
+                  {spanInfo
+                    ? `Day ${spanInfo.dayIndex}/${spanInfo.totalDays}`
+                    : formatDateSpan(task.due_date, task.end_date)}
                 </span>
               )}
 

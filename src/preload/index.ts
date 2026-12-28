@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
+  CreateHabitInput,
   CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
@@ -8,6 +9,7 @@ import type {
   GCalSyncStatus,
   JotAPI,
   QuickCapturePayload,
+  UpdateHabitInput,
   UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
@@ -34,6 +36,15 @@ const api: JotAPI = {
     create: (input: CreateProjectInput) => ipcRenderer.invoke('projects:create', input),
     update: (input: UpdateProjectInput) => ipcRenderer.invoke('projects:update', input),
     delete: (id: string) => ipcRenderer.invoke('projects:delete', id)
+  },
+  habits: {
+    list: () => ipcRenderer.invoke('habits:list'),
+    create: (input: CreateHabitInput) => ipcRenderer.invoke('habits:create', input),
+    update: (input: UpdateHabitInput) => ipcRenderer.invoke('habits:update', input),
+    delete: (id: string) => ipcRenderer.invoke('habits:delete', id),
+    listLogs: () => ipcRenderer.invoke('habits:listLogs'),
+    setLog: (habitId: string, logDate: string, value: number) =>
+      ipcRenderer.invoke('habits:setLog', habitId, logDate, value)
   },
   notes: {
     list: () => ipcRenderer.invoke('notes:list'),

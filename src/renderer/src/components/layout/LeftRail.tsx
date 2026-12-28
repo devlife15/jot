@@ -4,6 +4,7 @@ import {
   CalendarRange,
   Columns3,
   FileText,
+  Flame,
   FolderKanban,
   History,
   Inbox,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react'
 import type { NavSection } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
-import { formatDateKey, getTodayKey } from '@renderer/utils/dateUtils'
+import { doesTaskCoverDate, getTodayKey, isTaskOverdue } from '@renderer/utils/dateUtils'
 import { JotLogo } from './JotLogo'
 
 interface NavItem {
@@ -35,6 +36,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'planner', label: 'Weekly Planner', icon: Columns3 },
   { id: 'projects', label: 'Projects', icon: FolderKanban },
   { id: 'routines', label: 'Routines', icon: Repeat },
+  { id: 'habits', label: 'Habits', icon: Flame },
   { id: 'calendar', label: 'Deskpad Calendar', icon: Calendar },
   { id: 'notes', label: 'Notes', icon: FileText }
 ]
@@ -80,15 +82,8 @@ export function LeftRail(): React.JSX.Element {
   const todayKey = getTodayKey()
   const localTodoTasks = tasks.filter((t) => !t.is_external_gcal && t.status === 'todo')
   const inboxCount = localTodoTasks.filter((t) => !t.due_date && !t.scheduled_start).length
-  const todayCount = localTodoTasks.filter((t) => {
-    const effective = t.scheduled_start ? formatDateKey(new Date(t.scheduled_start)) : t.due_date
-    return effective === todayKey
-  }).length
-  const overdueCount = localTodoTasks.filter((t) => {
-    if (t.routine_id) return false
-    const effective = t.scheduled_start ? formatDateKey(new Date(t.scheduled_start)) : t.due_date
-    return effective !== null && effective < todayKey
-  }).length
+  const todayCount = localTodoTasks.filter((t) => doesTaskCoverDate(t, todayKey)).length
+  const overdueCount = localTodoTasks.filter((t) => isTaskOverdue(t, todayKey)).length
 
   const getBadge = (id: NavSection): number => {
     if (id === 'inbox') return inboxCount

@@ -2,6 +2,7 @@ import { app, BrowserWindow, net } from 'electron'
 import { copyFileSync, existsSync, readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { auth, calendar, type calendar_v3 } from '@googleapis/calendar'
+import { addDaysToDateKey } from '@shared/recurrence'
 import type {
   GCalImportKeyResult,
   GCalSyncState,
@@ -10,6 +11,7 @@ import type {
   Task
 } from '@shared/types'
 import {
+  applyRemoteGCalAllDayUpdateToTask,
   applyRemoteGCalUpdateToTask,
   clearAllExternalGCalEvents,
   clearGCalOutbox,
@@ -267,25 +269,58 @@ export async function testGCalConnection(calendarIdOverride?: string): Promise<G
   }
 }
 
+function isTimedTask(task: Task): boolean {
+  return Boolean(task.scheduled_start && task.scheduled_end)
+}
+
+function isMultiDayAllDayTask(task: Task): boolean {
+  return Boolean(
+    !task.scheduled_start &&
+    !task.scheduled_end &&
+    task.due_date &&
+    task.end_date &&
+    task.end_date > task.due_date
+  )
+}
+
+function isGCalSyncableTask(task: Task): boolean {
+  return !task.is_external_gcal && (isTimedTask(task) || isMultiDayAllDayTask(task))
+}
+
 async function upsertSingleTaskToGoogle(
   client: calendar_v3.Calendar,
   calendarId: string,
-  task: Task
+  task: Task,
+  forceRecreate = false
 ): Promise<void> {
-  if (!task.scheduled_start || !task.scheduled_end || task.is_external_gcal) return
+  if (!isGCalSyncableTask(task)) return
 
-  const requestBody: calendar_v3.Schema$Event = {
-    summary: buildEventSummary(task),
-    start: { dateTime: task.scheduled_start },
-    end: { dateTime: task.scheduled_end },
-    extendedProperties: {
-      private: {
-        jotTaskId: task.id
+  const timed = isTimedTask(task)
+  const requestBody: calendar_v3.Schema$Event = timed
+    ? {
+        summary: buildEventSummary(task),
+        start: { dateTime: task.scheduled_start! },
+        end: { dateTime: task.scheduled_end! },
+        extendedProperties: {
+          private: {
+            jotTaskId: task.id
+          }
+        }
       }
-    }
-  }
+    : {
+        summary: buildEventSummary(task),
+        start: { date: task.due_date! },
+        end: { date: addDaysToDateKey(task.end_date!, 1) },
+        extendedProperties: {
+          private: {
+            jotTaskId: task.id
+          }
+        }
+      }
 
-  if (task.google_event_id) {
+  if (task.google_event_id && forceRecreate) {
+    await deleteSingleEventFromGoogle(client, calendarId, task.google_event_id)
+  } else if (task.google_event_id) {
     try {
       await client.events.patch({
         calendarId,
@@ -295,8 +330,10 @@ async function upsertSingleTaskToGoogle(
       return
     } catch (err) {
       const status = extractHttpStatus(err)
-      // If event was deleted remotely, fall through and re-insert
-      if (status !== 404 && status !== 410) {
+      // If event was deleted remotely (404/410) or type switched timed<->all-day (400), recreate cleanly
+      if (status === 400) {
+        await deleteSingleEventFromGoogle(client, calendarId, task.google_event_id)
+      } else if (status !== 404 && status !== 410) {
         throw err
       }
     }
@@ -339,14 +376,14 @@ export async function pushTaskChangeToGCal(prevTask: Task | null, nextTask: Task
   const calendarId = settings.gcal_calendar_id.trim()
   if (!settings.gcal_enabled || !hasKeyFile || !calendarId) return
 
-  const isScheduled = Boolean(nextTask.scheduled_start && nextTask.scheduled_end)
+  const isSyncable = isGCalSyncableTask(nextTask)
   const hadGoogleEvent = Boolean(prevTask?.google_event_id || nextTask.google_event_id)
   const existingEventId = nextTask.google_event_id ?? prevTask?.google_event_id ?? null
 
-  if (!isScheduled && !hadGoogleEvent) return
+  if (!isSyncable && !hadGoogleEvent) return
 
-  // Case 1: Unscheduled a previously synced task -> delete Google event
-  if (!isScheduled && existingEventId) {
+  // Case 1: Unscheduled / converted back to single-day -> delete Google event
+  if (!isSyncable && existingEventId) {
     setTaskGoogleEventId(nextTask.id, null)
     broadcastTasksChanged()
 
@@ -370,8 +407,11 @@ export async function pushTaskChangeToGCal(prevTask: Task | null, nextTask: Task
     return
   }
 
-  // Case 2: Task is scheduled -> insert or patch Google event
-  if (isScheduled) {
+  // Case 2: Task is timed or multi-day -> insert or patch Google event
+  if (isSyncable) {
+    const modeChanged =
+      Boolean(prevTask && existingEventId) && isTimedTask(prevTask!) !== isTimedTask(nextTask)
+
     if (!net.isOnline()) {
       enqueueGCalOutbox({
         taskId: nextTask.id,
@@ -385,7 +425,7 @@ export async function pushTaskChangeToGCal(prevTask: Task | null, nextTask: Task
     const client = getCalendarClient()
     if (!client) return
     try {
-      await upsertSingleTaskToGoogle(client, calendarId, nextTask)
+      await upsertSingleTaskToGoogle(client, calendarId, nextTask, modeChanged)
       lastError = null
       broadcastStatus()
     } catch (err) {
@@ -443,7 +483,7 @@ async function flushOutbox(client: calendar_v3.Calendar, calendarId: string): Pr
       deleteGCalOutboxItem(item.id)
     } else if (item.action === 'upsert' && item.task_id) {
       const task = getTaskById(item.task_id)
-      if (!task || !task.scheduled_start || !task.scheduled_end) {
+      if (!task || !isGCalSyncableTask(task)) {
         deleteGCalOutboxItem(item.id)
         continue
       }
@@ -479,7 +519,7 @@ function applyInboundEvents(
       if (
         existingTask &&
         !existingTask.is_external_gcal &&
-        (existingTask.scheduled_start || existingTask.google_event_id)
+        (existingTask.scheduled_start || existingTask.end_date || existingTask.google_event_id)
       ) {
         unscheduleTaskFromRemoteDelete(existingTask.id)
         mutated = true
@@ -490,6 +530,33 @@ function applyInboundEvents(
     // Incremental sync returns unexpanded recurring masters; trigger a full window reconcile
     if (!isFullSync && Array.isArray(ev.recurrence) && ev.recurrence.length > 0) {
       needsFullResync = true
+      continue
+    }
+
+    // Handle all-day spanning events synced from Jot local multi-day tasks
+    if (ev.start?.date && ev.end?.date) {
+      if (existingTask && !existingTask.is_external_gcal) {
+        const rawTitle = (ev.summary ?? '').trim() || existingTask.title
+        const cleanTitle = stripDonePrefix(rawTitle) || existingTask.title
+        const inclusiveEnd = addDaysToDateKey(ev.end.date, -1)
+        const nextEndDate = inclusiveEnd > ev.start.date ? inclusiveEnd : null
+        const changed =
+          existingTask.title !== cleanTitle ||
+          existingTask.due_date !== ev.start.date ||
+          existingTask.end_date !== nextEndDate ||
+          existingTask.scheduled_start !== null ||
+          existingTask.google_event_id !== ev.id
+
+        if (changed) {
+          applyRemoteGCalAllDayUpdateToTask(existingTask.id, {
+            title: cleanTitle,
+            dueDate: ev.start.date,
+            endDate: nextEndDate,
+            googleEventId: ev.id
+          })
+          mutated = true
+        }
+      }
       continue
     }
 

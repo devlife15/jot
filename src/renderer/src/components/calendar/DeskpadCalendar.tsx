@@ -2,7 +2,14 @@ import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { CATEGORY_META, type Task, type TaskCategory } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
-import { formatDateKey, formatTimeShort, getTodayKey } from '@renderer/utils/dateUtils'
+import {
+  addDaysToKey,
+  diffDaysBetweenKeys,
+  formatDateKey,
+  formatTimeShort,
+  getTodayKey,
+  isMultiDayTask
+} from '@renderer/utils/dateUtils'
 
 type DeskpadScale = 'month' | 'year'
 type CategoryFilter = 'all' | TaskCategory | 'gcal'
@@ -87,6 +94,17 @@ export function DeskpadCalendar(): React.JSX.Element {
         continue
       }
       if (statusFilter === 'done' && task.is_external_gcal) {
+        continue
+      }
+
+      if (isMultiDayTask(task) && task.due_date && task.end_date) {
+        const span = Math.min(365, diffDaysBetweenKeys(task.due_date, task.end_date))
+        for (let offset = 0; offset <= span; offset += 1) {
+          const dayKey = addDaysToKey(task.due_date, offset)
+          const list = map.get(dayKey) ?? []
+          list.push(task)
+          map.set(dayKey, list)
+        }
         continue
       }
 

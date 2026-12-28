@@ -29,6 +29,7 @@ import {
 } from '@shared/recurrence'
 import { useJotStore } from '@renderer/store/useJotStore'
 import { formatDuration, formatHumanDate, getTodayKey } from '@renderer/utils/dateUtils'
+import { TimePickerPopover } from '@renderer/components/ui/TimePickerPopover'
 
 const DURATION_PRESETS = [15, 30, 45, 60, 90, 120]
 const CATEGORIES: TaskCategory[] = ['mint', 'lavender', 'sky', 'amber', 'rose']
@@ -536,6 +537,7 @@ function RoutineEditorPanel({
   const [defaultStartTime, setDefaultStartTime] = useState<string>(
     routine?.default_start_time ?? seed?.default_start_time ?? ''
   )
+  const [timeAnchor, setTimeAnchor] = useState<HTMLElement | null>(null)
   const [category, setCategory] = useState<TaskCategory>(
     routine?.category ?? seed?.category ?? 'mint'
   )
@@ -893,16 +895,26 @@ function RoutineEditorPanel({
                 Default Time Block (Optional)
               </label>
               <div className="flex items-center gap-2">
-                <input
-                  type="time"
-                  value={defaultStartTime}
-                  onChange={(e) => setDefaultStartTime(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl text-[13px] font-medium outline-none"
+                <button
+                  type="button"
+                  onClick={(e) => setTimeAnchor((prev) => (prev ? null : e.currentTarget))}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-[13px] font-medium tabular-nums cursor-pointer transition-colors hover:bg-[var(--bg-active)]"
                   style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    color: 'var(--text-primary)',
-                    border: '1px solid var(--border-default)'
+                    backgroundColor: timeAnchor ? 'var(--bg-active)' : 'var(--bg-elevated)',
+                    color: defaultStartTime ? 'var(--text-primary)' : 'var(--text-muted)',
+                    border: '1px solid var(--border-subtle)'
                   }}
+                >
+                  <Clock size={13.5} style={{ color: 'var(--text-muted)' }} />
+                  {defaultStartTime ? formatTime24To12(defaultStartTime) : 'Select time'}
+                </button>
+                <TimePickerPopover
+                  open={Boolean(timeAnchor)}
+                  anchorEl={timeAnchor}
+                  onClose={() => setTimeAnchor(null)}
+                  value={defaultStartTime}
+                  clearLabel="Clear time"
+                  onChangeTime={(hhmm) => setDefaultStartTime(hhmm ?? '')}
                 />
                 {defaultStartTime ? (
                   <button

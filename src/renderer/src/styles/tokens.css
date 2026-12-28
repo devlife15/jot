@@ -22,6 +22,7 @@
   --bg-sidebar: #0f0f0f;
   --bg-canvas: #121212;
   --bg-elevated: #1b1b1b;
+  --bg-popover: var(--bg-elevated);
   --bg-hover: rgba(255, 255, 255, 0.045);
   --bg-active: rgba(255, 255, 255, 0.085);
 
@@ -98,6 +99,7 @@
   --bg-sidebar: #fafafb;
   --bg-canvas: #ffffff;
   --bg-elevated: #f0f1f5;
+  --bg-popover: #ffffff;
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-active: rgba(0, 0, 0, 0.075);
 

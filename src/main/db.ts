@@ -6,10 +6,14 @@ import type {
   AppSettings,
   CalendarViewMode,
   ColorPalette,
+  CreateHabitInput,
   CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
   CustomQuote,
+  Habit,
+  HabitKind,
+  HabitLog,
   Note,
   NoteKind,
   Project,
@@ -21,6 +25,7 @@ import type {
   TaskCategory,
   TaskStatus,
   ThemeMode,
+  UpdateHabitInput,
   UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
@@ -36,6 +41,7 @@ interface TaskRow {
   tag: string | null
   duration_min: number
   due_date: string | null
+  end_date?: string | null
   scheduled_start: string | null
   scheduled_end: string | null
   subtasks: string
@@ -56,6 +62,25 @@ interface ProjectRow {
   status: string
   target_date: string | null
   created_at: string
+  updated_at: string
+}
+
+interface HabitRow {
+  id: string
+  name: string
+  cue: string | null
+  color: string | null
+  kind: string
+  target_value: number | null
+  unit: string | null
+  created_at: string
+  updated_at: string
+}
+
+interface HabitLogRow {
+  habit_id: string
+  log_date: string
+  value: number
   updated_at: string
 }
 
@@ -122,6 +147,7 @@ function rowToTask(row: TaskRow): Task {
     tag: row.tag,
     duration_min: row.duration_min && row.duration_min > 0 ? row.duration_min : null,
     due_date: row.due_date,
+    end_date: row.due_date && row.end_date && row.end_date > row.due_date ? row.end_date : null,
     scheduled_start: row.scheduled_start,
     scheduled_end: row.scheduled_end,
     subtasks: safeParseJson<Subtask[]>(row.subtasks, []),
@@ -144,6 +170,29 @@ function rowToProject(row: ProjectRow): Project {
     status: (row.status === 'completed' ? 'completed' : 'active') as ProjectStatus,
     target_date: row.target_date ?? null,
     created_at: row.created_at,
+    updated_at: row.updated_at
+  }
+}
+
+function rowToHabit(row: HabitRow): Habit {
+  return {
+    id: row.id,
+    name: row.name,
+    cue: row.cue ?? '',
+    color: row.color || '#6366F1',
+    kind: (row.kind === 'count' ? 'count' : 'boolean') as HabitKind,
+    target_value: row.target_value && row.target_value > 0 ? row.target_value : null,
+    unit: row.unit ?? '',
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  }
+}
+
+function rowToHabitLog(row: HabitLogRow): HabitLog {
+  return {
+    habit_id: row.habit_id,
+    log_date: row.log_date,
+    value: row.value,
     updated_at: row.updated_at
   }
 }
@@ -287,6 +336,26 @@ export function initDatabase(): Database.Database {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS habits (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      cue TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#6366F1',
+      kind TEXT NOT NULL DEFAULT 'boolean',
+      target_value REAL,
+      unit TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS habit_logs (
+      habit_id TEXT NOT NULL REFERENCES habits(id) ON DELETE CASCADE,
+      log_date TEXT NOT NULL,
+      value REAL NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (habit_id, log_date)
+    );
   `)
 
   // Safe schema migration for existing tasks tables
@@ -300,6 +369,9 @@ export function initDatabase(): Database.Database {
   }
   if (!colNames.has('project_id')) {
     db.exec(`ALTER TABLE tasks ADD COLUMN project_id TEXT`)
+  }
+  if (!colNames.has('end_date')) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN end_date TEXT`)
   }
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_routine_occurrence
@@ -548,6 +620,8 @@ export function createTask(input: CreateTaskInput): Task {
   const category: TaskCategory | null = input.category ?? null
   const durationMin =
     input.duration_min != null && input.duration_min > 0 ? Math.max(15, input.duration_min) : 0
+  const dueDate = input.due_date ?? null
+  const endDate = dueDate && input.end_date && input.end_date > dueDate ? input.end_date : null
   const subtasks = input.subtasks ?? []
 
   getDb()
@@ -555,9 +629,9 @@ export function createTask(input: CreateTaskInput): Task {
       `
       INSERT INTO tasks (
         id, title, status, category, tag, duration_min,
-        due_date, scheduled_start, scheduled_end, subtasks,
+        due_date, end_date, scheduled_start, scheduled_end, subtasks,
         google_event_id, is_external_gcal, project_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?)
     `
     )
     .run(
@@ -567,7 +641,8 @@ export function createTask(input: CreateTaskInput): Task {
       category,
       input.tag ?? null,
       durationMin,
-      input.due_date ?? null,
+      dueDate,
+      endDate,
       input.scheduled_start ?? null,
       input.scheduled_end ?? null,
       JSON.stringify(subtasks),
@@ -601,6 +676,8 @@ export function updateTask(input: UpdateTaskInput): Task {
         : 0
       : (current.duration_min ?? 0)
   const nextDueDate = input.due_date !== undefined ? input.due_date : current.due_date
+  const rawEndDate = input.end_date !== undefined ? input.end_date : current.end_date
+  const nextEndDate = nextDueDate && rawEndDate && rawEndDate > nextDueDate ? rawEndDate : null
   const nextStart =
     input.scheduled_start !== undefined ? input.scheduled_start : current.scheduled_start
   const nextEnd = input.scheduled_end !== undefined ? input.scheduled_end : current.scheduled_end
@@ -612,7 +689,7 @@ export function updateTask(input: UpdateTaskInput): Task {
       `
       UPDATE tasks
       SET title = ?, status = ?, category = ?, tag = ?, duration_min = ?,
-          due_date = ?, scheduled_start = ?, scheduled_end = ?, subtasks = ?,
+          due_date = ?, end_date = ?, scheduled_start = ?, scheduled_end = ?, subtasks = ?,
           project_id = ?, updated_at = ?
       WHERE id = ?
     `
@@ -624,6 +701,7 @@ export function updateTask(input: UpdateTaskInput): Task {
       nextTag,
       nextDuration,
       nextDueDate,
+      nextEndDate,
       nextStart,
       nextEnd,
       JSON.stringify(nextSubtasks),
@@ -979,7 +1057,7 @@ export function applyRemoteGCalUpdateToTask(
     .prepare(
       `
       UPDATE tasks
-      SET title = ?, duration_min = ?, due_date = ?, scheduled_start = ?, scheduled_end = ?, google_event_id = ?, updated_at = ?
+      SET title = ?, duration_min = ?, due_date = ?, end_date = NULL, scheduled_start = ?, scheduled_end = ?, google_event_id = ?, updated_at = ?
       WHERE id = ?
     `
     )
@@ -995,13 +1073,35 @@ export function applyRemoteGCalUpdateToTask(
     )
 }
 
+export function applyRemoteGCalAllDayUpdateToTask(
+  taskId: string,
+  params: {
+    title: string
+    dueDate: string
+    endDate: string | null
+    googleEventId: string
+  }
+): void {
+  const nowIso = new Date().toISOString()
+  const normalizedEnd = params.endDate && params.endDate > params.dueDate ? params.endDate : null
+  getDb()
+    .prepare(
+      `
+      UPDATE tasks
+      SET title = ?, due_date = ?, end_date = ?, scheduled_start = NULL, scheduled_end = NULL, google_event_id = ?, updated_at = ?
+      WHERE id = ?
+    `
+    )
+    .run(params.title, params.dueDate, normalizedEnd, params.googleEventId, nowIso, taskId)
+}
+
 export function unscheduleTaskFromRemoteDelete(taskId: string): void {
   const nowIso = new Date().toISOString()
   getDb()
     .prepare(
       `
       UPDATE tasks
-      SET scheduled_start = NULL, scheduled_end = NULL, google_event_id = NULL, updated_at = ?
+      SET scheduled_start = NULL, scheduled_end = NULL, end_date = NULL, google_event_id = NULL, updated_at = ?
       WHERE id = ?
     `
     )
@@ -1050,9 +1150,11 @@ export function listScheduledUnsyncedLocalTasks(): Task[] {
       `
       SELECT * FROM tasks
       WHERE is_external_gcal = 0
-        AND scheduled_start IS NOT NULL
-        AND scheduled_end IS NOT NULL
         AND google_event_id IS NULL
+        AND (
+          (scheduled_start IS NOT NULL AND scheduled_end IS NOT NULL)
+          OR (due_date IS NOT NULL AND end_date IS NOT NULL AND end_date > due_date)
+        )
     `
     )
     .all() as TaskRow[]
@@ -1556,4 +1658,115 @@ export function deleteProject(id: string): boolean {
   database.prepare(`UPDATE tasks SET project_id = NULL WHERE project_id = ?`).run(id)
   const result = database.prepare(`DELETE FROM projects WHERE id = ?`).run(id)
   return result.changes > 0
+}
+
+// ============================================================================
+// Habits & Daily Habit Logs
+// ============================================================================
+
+export function listHabits(): Habit[] {
+  const rows = getDb().prepare(`SELECT * FROM habits ORDER BY created_at ASC`).all() as HabitRow[]
+  return rows.map(rowToHabit)
+}
+
+export function getHabitById(id: string): Habit | null {
+  const row = getDb().prepare(`SELECT * FROM habits WHERE id = ?`).get(id) as HabitRow | undefined
+  return row ? rowToHabit(row) : null
+}
+
+export function createHabit(input: CreateHabitInput): Habit {
+  const id = randomUUID()
+  const nowIso = new Date().toISOString()
+  const kind: HabitKind = input.kind === 'count' ? 'count' : 'boolean'
+  const targetVal =
+    kind === 'count' && input.target_value && input.target_value > 0 ? input.target_value : null
+  const unit = kind === 'count' ? (input.unit ?? '').trim() : ''
+
+  getDb()
+    .prepare(
+      `
+      INSERT INTO habits (
+        id, name, cue, color, kind, target_value, unit, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    )
+    .run(
+      id,
+      input.name.trim(),
+      (input.cue ?? '').trim(),
+      input.color || '#6366F1',
+      kind,
+      targetVal,
+      unit,
+      nowIso,
+      nowIso
+    )
+  return getHabitById(id)!
+}
+
+export function updateHabit(input: UpdateHabitInput): Habit {
+  const current = getHabitById(input.id)
+  if (!current) {
+    throw new Error(`Habit not found: ${input.id}`)
+  }
+  const nowIso = new Date().toISOString()
+  const nextName = input.name !== undefined ? input.name.trim() || current.name : current.name
+  const nextCue = input.cue !== undefined ? input.cue.trim() : current.cue
+  const nextColor = input.color ?? current.color
+  const nextKind: HabitKind = input.kind ?? current.kind
+  const rawTarget = input.target_value !== undefined ? input.target_value : current.target_value
+  const nextTarget = nextKind === 'count' && rawTarget && rawTarget > 0 ? rawTarget : null
+  const nextUnit =
+    nextKind === 'count' ? (input.unit !== undefined ? input.unit.trim() : current.unit) : ''
+
+  getDb()
+    .prepare(
+      `
+      UPDATE habits
+      SET name = ?, cue = ?, color = ?, kind = ?, target_value = ?, unit = ?, updated_at = ?
+      WHERE id = ?
+    `
+    )
+    .run(nextName, nextCue, nextColor, nextKind, nextTarget, nextUnit, nowIso, input.id)
+
+  return getHabitById(input.id)!
+}
+
+export function deleteHabit(id: string): boolean {
+  const database = getDb()
+  database.prepare(`DELETE FROM habit_logs WHERE habit_id = ?`).run(id)
+  const result = database.prepare(`DELETE FROM habits WHERE id = ?`).run(id)
+  return result.changes > 0
+}
+
+export function listHabitLogs(): HabitLog[] {
+  const rows = getDb()
+    .prepare(`SELECT * FROM habit_logs ORDER BY log_date ASC`)
+    .all() as HabitLogRow[]
+  return rows.map(rowToHabitLog)
+}
+
+export function setHabitLog(habitId: string, logDate: string, value: number): HabitLog | null {
+  const database = getDb()
+  if (!Number.isFinite(value) || value <= 0) {
+    database
+      .prepare(`DELETE FROM habit_logs WHERE habit_id = ? AND log_date = ?`)
+      .run(habitId, logDate)
+    return null
+  }
+  const nowIso = new Date().toISOString()
+  database
+    .prepare(
+      `
+      INSERT INTO habit_logs (habit_id, log_date, value, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(habit_id, log_date) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `
+    )
+    .run(habitId, logDate, value, nowIso)
+
+  const row = database
+    .prepare(`SELECT * FROM habit_logs WHERE habit_id = ? AND log_date = ?`)
+    .get(habitId, logDate) as HabitLogRow
+  return rowToHabitLog(row)
 }

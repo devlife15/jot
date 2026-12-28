@@ -1,4 +1,5 @@
-import type { CalendarViewMode } from '@shared/types'
+import type { CalendarViewMode, Task } from '@shared/types'
+import { dateKeyToUtcDayNumber } from '@shared/recurrence'
 
 export function formatDateKey(date: Date): string {
   const y = date.getFullYear()
@@ -163,4 +164,57 @@ export function formatMinutesLabel(minutes: number): string {
   const period = hour24 >= 12 ? 'PM' : 'AM'
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12
   return `${hour12}:${String(mins).padStart(2, '0')} ${period}`
+}
+
+export function diffDaysBetweenKeys(startKey: string, endKey: string): number {
+  return dateKeyToUtcDayNumber(endKey) - dateKeyToUtcDayNumber(startKey)
+}
+
+export function isMultiDayTask(task: Pick<Task, 'due_date' | 'end_date'>): boolean {
+  return Boolean(task.due_date && task.end_date && task.end_date > task.due_date)
+}
+
+export function doesTaskCoverDate(task: Task, dateKey: string): boolean {
+  if (isMultiDayTask(task)) {
+    return dateKey >= (task.due_date as string) && dateKey <= (task.end_date as string)
+  }
+  if (task.scheduled_start) {
+    return formatDateKey(new Date(task.scheduled_start)) === dateKey
+  }
+  return task.due_date === dateKey
+}
+
+export function getTaskSpanInfo(
+  task: Pick<Task, 'due_date' | 'end_date'>,
+  dateKey: string
+): { dayIndex: number; totalDays: number } | null {
+  if (!isMultiDayTask(task)) return null
+  const start = task.due_date as string
+  const end = task.end_date as string
+  if (dateKey < start || dateKey > end) return null
+  const totalDays = diffDaysBetweenKeys(start, end) + 1
+  const dayIndex = diffDaysBetweenKeys(start, dateKey) + 1
+  return { dayIndex, totalDays }
+}
+
+export function formatDateSpan(startKey: string, endKey: string): string {
+  const start = parseDateKey(startKey)
+  const end = parseDateKey(endKey)
+  const startMonth = start.toLocaleDateString('en-US', { month: 'short' })
+  const endMonth = end.toLocaleDateString('en-US', { month: 'short' })
+  if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
+    return `${startMonth} ${start.getDate()} – ${end.getDate()}`
+  }
+  return `${startMonth} ${start.getDate()} – ${endMonth} ${end.getDate()}`
+}
+
+export function isTaskOverdue(task: Task, todayKey: string): boolean {
+  if (task.status !== 'todo' || task.is_external_gcal || task.routine_id) return false
+  if (isMultiDayTask(task)) {
+    return (task.end_date as string) < todayKey
+  }
+  const effective = task.scheduled_start
+    ? formatDateKey(new Date(task.scheduled_start))
+    : task.due_date
+  return effective !== null && effective < todayKey
 }

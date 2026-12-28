@@ -8,6 +8,46 @@ export interface Subtask {
   done: boolean
 }
 
+export type HabitKind = 'boolean' | 'count'
+
+export interface Habit {
+  id: string
+  name: string
+  cue: string
+  color: string // Hex accent color
+  kind: HabitKind
+  target_value: number | null // e.g. 30 pages (optional for count habits)
+  unit: string // e.g. 'pages', 'mins'
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateHabitInput {
+  name: string
+  cue?: string
+  color?: string
+  kind?: HabitKind
+  target_value?: number | null
+  unit?: string
+}
+
+export interface UpdateHabitInput {
+  id: string
+  name?: string
+  cue?: string
+  color?: string
+  kind?: HabitKind
+  target_value?: number | null
+  unit?: string
+}
+
+export interface HabitLog {
+  habit_id: string
+  log_date: string // 'YYYY-MM-DD'
+  value: number // 1 for boolean, >0 for count
+  updated_at: string
+}
+
 export type ProjectStatus = 'active' | 'completed'
 
 export interface Project {
@@ -45,6 +85,7 @@ export interface Task {
   tag: string | null
   duration_min: number | null
   due_date: string | null // 'YYYY-MM-DD'
+  end_date: string | null // 'YYYY-MM-DD' inclusive end date for multi-day tasks
   scheduled_start: string | null // ISO-8601 local/UTC timestamp
   scheduled_end: string | null // ISO-8601 timestamp
   subtasks: Subtask[]
@@ -121,6 +162,7 @@ export interface CreateTaskInput {
   tag?: string | null
   duration_min?: number | null
   due_date?: string | null
+  end_date?: string | null
   scheduled_start?: string | null
   scheduled_end?: string | null
   subtasks?: Subtask[]
@@ -135,6 +177,7 @@ export interface UpdateTaskInput {
   tag?: string | null
   duration_min?: number | null
   due_date?: string | null
+  end_date?: string | null
   scheduled_start?: string | null
   scheduled_end?: string | null
   subtasks?: Subtask[]
@@ -182,6 +225,7 @@ export type NavSection =
   | 'planner'
   | 'projects'
   | 'routines'
+  | 'habits'
   | 'calendar'
   | 'notes'
 
@@ -278,6 +322,14 @@ export interface JotAPI {
     create: (input: CreateProjectInput) => Promise<Project>
     update: (input: UpdateProjectInput) => Promise<Project>
     delete: (id: string) => Promise<boolean>
+  }
+  habits: {
+    list: () => Promise<Habit[]>
+    create: (input: CreateHabitInput) => Promise<Habit>
+    update: (input: UpdateHabitInput) => Promise<Habit>
+    delete: (id: string) => Promise<boolean>
+    listLogs: () => Promise<HabitLog[]>
+    setLog: (habitId: string, logDate: string, value: number) => Promise<HabitLog | null>
   }
   notes: {
     list: () => Promise<Note[]>

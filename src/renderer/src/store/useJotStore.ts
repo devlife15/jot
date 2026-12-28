@@ -3,17 +3,21 @@ import type {
   AppSettings,
   CalendarViewMode,
   ColorPalette,
+  CreateHabitInput,
   CreateProjectInput,
   CreateRoutineInput,
   CreateTaskInput,
   FocusSessionState,
   GCalSyncStatus,
+  Habit,
+  HabitLog,
   NavSection,
   Note,
   Project,
   Routine,
   Task,
   ThemeMode,
+  UpdateHabitInput,
   UpdateProjectInput,
   UpdateRoutineInput,
   UpdateTaskInput,
@@ -32,6 +36,8 @@ interface JotStoreState {
   tasks: Task[]
   projects: Project[]
   routines: Routine[]
+  habits: Habit[]
+  habitLogs: HabitLog[]
   notes: Note[]
   settings: AppSettings
   gcalStatus: GCalSyncStatus
@@ -98,6 +104,12 @@ interface JotStoreState {
   createProject: (input: CreateProjectInput) => Promise<Project>
   updateProject: (input: UpdateProjectInput) => Promise<Project>
   deleteProject: (id: string) => Promise<void>
+
+  // Habit IPC actions
+  createHabit: (input: CreateHabitInput) => Promise<Habit>
+  updateHabit: (input: UpdateHabitInput) => Promise<Habit>
+  deleteHabit: (id: string) => Promise<void>
+  setHabitLog: (habitId: string, logDate: string, value: number) => Promise<void>
 
   // Note IPC actions
   ensureDailyNote: (dateKey: string) => Promise<Note>
@@ -169,6 +181,8 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   tasks: [],
   projects: [],
   routines: [],
+  habits: [],
+  habitLogs: [],
   notes: [],
   settings: DEFAULT_SETTINGS,
   gcalStatus: DEFAULT_GCAL_STATUS,
@@ -190,15 +204,18 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
   draggingTask: null,
 
   hydrate: async () => {
-    const [tasks, projects, routines, notes, settings, gcalStatus, focusState] = await Promise.all([
-      window.api.tasks.list(),
-      window.api.projects.list(),
-      window.api.routines.list(),
-      window.api.notes.list(),
-      window.api.settings.getAll(),
-      window.api.gcal.getStatus(),
-      window.api.focus.getState()
-    ])
+    const [tasks, projects, routines, habits, habitLogs, notes, settings, gcalStatus, focusState] =
+      await Promise.all([
+        window.api.tasks.list(),
+        window.api.projects.list(),
+        window.api.routines.list(),
+        window.api.habits.list(),
+        window.api.habits.listLogs(),
+        window.api.notes.list(),
+        window.api.settings.getAll(),
+        window.api.gcal.getStatus(),
+        window.api.focus.getState()
+      ])
     applyThemeToDom(settings.theme, settings.color_palette)
 
     const firstNote = notes.find((n) => n.is_pinned) ?? notes[0] ?? null
@@ -209,6 +226,8 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
       tasks,
       projects,
       routines,
+      habits,
+      habitLogs,
       notes,
       settings,
       gcalStatus,
@@ -417,6 +436,63 @@ export const useJotStore = create<JotStoreState>((set, get) => ({
     })
     if (existing) {
       get().showToast(`Deleted project "${existing.name}"`)
+    }
+  },
+
+  createHabit: async (input) => {
+    const created = await window.api.habits.create(input)
+    set((s) => ({ habits: [...s.habits, created] }))
+    get().showToast(`Habit "${created.name}" created`)
+    return created
+  },
+
+  updateHabit: async (input) => {
+    const updated = await window.api.habits.update(input)
+    set((s) => ({
+      habits: s.habits.map((h) => (h.id === updated.id ? updated : h))
+    }))
+    return updated
+  },
+
+  deleteHabit: async (id) => {
+    const existing = get().habits.find((h) => h.id === id)
+    await window.api.habits.delete(id)
+    set((s) => ({
+      habits: s.habits.filter((h) => h.id !== id),
+      habitLogs: s.habitLogs.filter((l) => l.habit_id !== id)
+    }))
+    if (existing) {
+      get().showToast(`Deleted habit "${existing.name}"`)
+    }
+  },
+
+  setHabitLog: async (habitId, logDate, value) => {
+    const prevLogs = get().habitLogs
+    const nowIso = new Date().toISOString()
+    // Optimistic update for instant tactile feedback
+    set((s) => {
+      const filtered = s.habitLogs.filter(
+        (l) => !(l.habit_id === habitId && l.log_date === logDate)
+      )
+      if (value <= 0) return { habitLogs: filtered }
+      return {
+        habitLogs: [
+          ...filtered,
+          { habit_id: habitId, log_date: logDate, value, updated_at: nowIso }
+        ]
+      }
+    })
+    try {
+      const saved = await window.api.habits.setLog(habitId, logDate, value)
+      set((s) => {
+        const filtered = s.habitLogs.filter(
+          (l) => !(l.habit_id === habitId && l.log_date === logDate)
+        )
+        return { habitLogs: saved ? [...filtered, saved] : filtered }
+      })
+    } catch (err) {
+      set({ habitLogs: prevLogs })
+      throw err
     }
   },
 

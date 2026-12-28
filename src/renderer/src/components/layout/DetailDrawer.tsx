@@ -1,16 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlignLeft,
   Calendar,
   CalendarOff,
-  Check,
   Clock,
+  ExternalLink,
   FolderKanban,
   Hash,
+  Inbox,
   Loader2,
   Pause,
   Play,
   Plus,
   Repeat,
+  Tag,
   Trash2,
   X
 } from 'lucide-react'
@@ -24,33 +27,41 @@ import {
 import { formatRecurrenceSummary, getDayOfWeekFromKey, parseDateKeyParts } from '@shared/recurrence'
 import { useJotStore } from '@renderer/store/useJotStore'
 import {
-  addDaysToKey,
   createScheduledRange,
   formatDateKey,
+  formatDateSpan,
   formatDuration,
   formatHumanDate,
   formatTimeInputValue,
   formatTimeShort,
   getTodayKey,
+  isMultiDayTask,
   minutesFromMidnight
 } from '@renderer/utils/dateUtils'
 import { TaskCheckbox } from '@renderer/components/tasks/HandDrawnStrike'
 import { MarkdownEditor } from '@renderer/components/notes/MarkdownEditor'
+import { DatePickerPopover } from '@renderer/components/ui/DatePickerPopover'
+import { TimePickerPopover } from '@renderer/components/ui/TimePickerPopover'
+import {
+  SelectPopover,
+  TagPickerPopover,
+  type PickerOption
+} from '@renderer/components/ui/SelectPopover'
 
-const DURATION_PRESETS = [15, 30, 45, 60, 90, 120]
 const CATEGORIES: TaskCategory[] = ['mint', 'lavender', 'sky', 'amber', 'rose']
 
-type ActivePopover = 'date' | 'time' | 'category' | 'project' | 'repeat' | null
+type ActivePicker = 'project' | 'date' | 'time' | 'category' | 'repeat' | 'tag' | null
 
 export function DetailDrawer(): React.JSX.Element | null {
   const selectedTaskId = useJotStore((s) => s.selectedTaskId)
   const tasks = useJotStore((s) => s.tasks)
   const task = tasks.find((t) => t.id === selectedTaskId) ?? null
   if (!task) return null
-  return <DetailDrawerContent key={task.id} task={task} />
+  return <TaskDetailModalContent key={task.id} task={task} />
 }
 
-function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
+function TaskDetailModalContent({ task }: { task: Task }): React.JSX.Element {
+  const tasks = useJotStore((s) => s.tasks)
   const notes = useJotStore((s) => s.notes)
   const projects = useJotStore((s) => s.projects)
   const routines = useJotStore((s) => s.routines)
@@ -75,14 +86,11 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     : null
 
   const [titleDraft, setTitleDraft] = useState(task.title)
-  const [tagDraft, setTagDraft] = useState(task.tag ?? '')
-  const [editingTag, setEditingTag] = useState(false)
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('')
   const [noteDirty, setNoteDirty] = useState(false)
-  const [openPopover, setOpenPopover] = useState<ActivePopover>(null)
+  const [openPicker, setOpenPicker] = useState<ActivePicker>(null)
+  const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
 
-  const pillRowRef = useRef<HTMLDivElement>(null)
-  const tagInputRef = useRef<HTMLInputElement>(null)
   const titleRef = useRef<HTMLTextAreaElement>(null)
 
   useLayoutEffect(() => {
@@ -92,28 +100,38 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     el.style.height = `${el.scrollHeight}px`
   }, [titleDraft])
 
-  // Close inline popovers when clicking outside pill strip
-  useEffect(() => {
-    if (!openPopover) return
-    const onPointerDown = (e: PointerEvent): void => {
-      if (pillRowRef.current && !pillRowRef.current.contains(e.target as Node)) {
-        setOpenPopover(null)
-      }
+  const existingTags = useMemo(() => {
+    const set = new Set<string>()
+    for (const t of tasks) {
+      if (t.tag) set.add(t.tag)
     }
-    window.addEventListener('pointerdown', onPointerDown)
-    return () => window.removeEventListener('pointerdown', onPointerDown)
-  }, [openPopover])
+    for (const r of routines) {
+      if (r.tag) set.add(r.tag)
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b))
+  }, [tasks, routines])
 
-  useEffect(() => {
-    if (editingTag) {
-      tagInputRef.current?.focus()
+  const openPickerFor = (picker: Exclude<ActivePicker, null>, el: HTMLElement): void => {
+    if (openPicker === picker) {
+      setOpenPicker(null)
+      setAnchorEl(null)
+    } else {
+      setAnchorEl(el)
+      setOpenPicker(picker)
     }
-  }, [editingTag])
+  }
+
+  const closePicker = (): void => {
+    setOpenPicker(null)
+    setAnchorEl(null)
+  }
 
   const isDone = task.status === 'done'
   const todayKey = getTodayKey()
   const scheduledTimeValue = task.scheduled_start ? formatTimeInputValue(task.scheduled_start) : ''
   const categoryMeta = task.category ? CATEGORY_META[task.category] : null
+  const activeProjects = projects.filter((p) => p.status === 'active')
+  const doneSubtasksCount = task.subtasks.filter((st) => st.done).length
 
   const commitTitle = (): void => {
     const trimmed = titleDraft.trim()
@@ -124,15 +142,13 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     }
   }
 
-  const commitTag = (): void => {
-    const cleaned = tagDraft.trim().replace(/^#/, '') || null
-    if (cleaned !== task.tag) {
-      void updateTask({ id: task.id, tag: cleaned })
+  const handleDurationChange = (minutes: number | null): void => {
+    if (minutes === null) {
+      if (!task.scheduled_start) {
+        void updateTask({ id: task.id, duration_min: null })
+      }
+      return
     }
-    setEditingTag(false)
-  }
-
-  const handleDurationChange = (minutes: number): void => {
     if (task.scheduled_start) {
       const dateKey = formatDateKey(new Date(task.scheduled_start))
       const startMin = minutesFromMidnight(task.scheduled_start)
@@ -143,8 +159,15 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     }
   }
 
-  const handleScheduleTimeChange = (timeStr: string): void => {
-    if (!timeStr) return
+  const handleTimeChange = (timeStr: string | null): void => {
+    if (!timeStr) {
+      void updateTask({
+        id: task.id,
+        scheduled_start: null,
+        scheduled_end: null
+      })
+      return
+    }
     const [hh, mm] = timeStr.split(':').map(Number)
     if (Number.isNaN(hh) || Number.isNaN(mm)) return
     const dateKey = task.due_date ?? todayKey
@@ -152,29 +175,44 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     void updateTask({
       id: task.id,
       due_date: dateKey,
+      end_date: null,
       ...range
     })
   }
 
-  const handleUnschedule = (): void => {
-    void updateTask({
-      id: task.id,
-      scheduled_start: null,
-      scheduled_end: null
-    })
-    setOpenPopover(null)
-  }
-
-  const handleDueDateChange = (dateStr: string | null): void => {
+  const handleDateChange = (dateStr: string | null, endStr?: string | null): void => {
     const nextDate = dateStr || null
-    if (nextDate && task.scheduled_start) {
+    const nextEnd = nextDate && endStr && endStr > nextDate ? endStr : null
+
+    if (!nextDate) {
+      void updateTask({
+        id: task.id,
+        due_date: null,
+        end_date: null,
+        scheduled_start: null,
+        scheduled_end: null
+      })
+      return
+    }
+
+    if (nextEnd) {
+      void updateTask({
+        id: task.id,
+        due_date: nextDate,
+        end_date: nextEnd,
+        scheduled_start: null,
+        scheduled_end: null
+      })
+      return
+    }
+
+    if (task.scheduled_start) {
       const startMin = minutesFromMidnight(task.scheduled_start)
       const range = createScheduledRange(nextDate, startMin, task.duration_min ?? 30)
-      void updateTask({ id: task.id, due_date: nextDate, ...range })
+      void updateTask({ id: task.id, due_date: nextDate, end_date: null, ...range })
     } else {
-      void updateTask({ id: task.id, due_date: nextDate })
+      void updateTask({ id: task.id, due_date: nextDate, end_date: null })
     }
-    setOpenPopover(null)
   }
 
   const handleAddSubtask = (e: React.FormEvent): void => {
@@ -224,7 +262,6 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
       start_date: baseDateKey,
       link_task_id: task.id
     })
-    setOpenPopover(null)
   }
 
   const handleSaveTaskNote = (markdown: string): void => {
@@ -244,45 +281,240 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
     })
   }
 
-  const timeChipLabel = task.scheduled_start
+  const dateDisplayLabel = isMultiDayTask(task)
+    ? formatDateSpan(task.due_date as string, task.end_date as string)
+    : task.due_date
+      ? formatHumanDate(task.due_date)
+      : null
+
+  const timeDisplayLabel = task.scheduled_start
     ? `${formatTimeShort(task.scheduled_start)} · ${formatDuration(task.duration_min ?? 30)}`
     : task.duration_min !== null
       ? formatDuration(task.duration_min)
-      : 'Time'
+      : null
+
+  const defaultBreadcrumbLabel = !task.due_date
+    ? 'Inbox'
+    : task.due_date === todayKey
+      ? 'Today'
+      : 'Upcoming'
+
+  // Build Project picker options
+  const projectOptions: PickerOption[] = [
+    {
+      id: '__inbox__',
+      label: 'Inbox',
+      icon: <Inbox size={13.5} style={{ color: 'var(--text-muted)' }} />,
+      selected: !task.project_id,
+      onSelect: () => void updateTask({ id: task.id, project_id: null })
+    },
+    ...activeProjects.map((proj) => {
+      const openCount = tasks.filter((t) => t.project_id === proj.id && t.status !== 'done').length
+      return {
+        id: proj.id,
+        label: proj.name,
+        dotColor: proj.color,
+        hint: openCount > 0 ? String(openCount) : undefined,
+        selected: task.project_id === proj.id,
+        onSelect: () => void updateTask({ id: task.id, project_id: proj.id })
+      }
+    })
+  ]
+
+  const projectFooterOptions: PickerOption[] = linkedProject
+    ? [
+        {
+          id: '__open_project__',
+          label: `Open "${linkedProject.name}"`,
+          icon: <ExternalLink size={12.5} style={{ color: 'var(--text-muted)' }} />,
+          onSelect: () => {
+            selectProject(linkedProject.id)
+            selectTask(null)
+            setActiveNav('projects')
+          }
+        }
+      ]
+    : [
+        {
+          id: '__create_project__',
+          label: 'Create a project...',
+          icon: <Plus size={13} style={{ color: 'var(--accent-coral)' }} />,
+          onSelect: () => {
+            selectTask(null)
+            setActiveNav('projects')
+          }
+        }
+      ]
+
+  // Build Category picker options
+  const categoryOptions: PickerOption[] = CATEGORIES.map((cat) => {
+    const meta = CATEGORY_META[cat]
+    return {
+      id: cat,
+      label: meta.label,
+      dotColor: meta.color,
+      selected: task.category === cat,
+      onSelect: () => void updateTask({ id: task.id, category: cat })
+    }
+  })
+
+  const categoryFooterOptions: PickerOption[] = task.category
+    ? [
+        {
+          id: '__clear_cat__',
+          label: 'Clear category',
+          icon: <X size={12.5} style={{ color: 'var(--text-muted)' }} />,
+          onSelect: () => void updateTask({ id: task.id, category: null })
+        }
+      ]
+    : []
+
+  // Build Repeat picker options
+  const repeatOptions: PickerOption[] = linkedRoutine
+    ? [
+        {
+          id: '__manage_routine__',
+          label: 'Manage in Routines',
+          hint: linkedRoutine.active ? 'Active' : 'Paused',
+          icon: <Repeat size={13} style={{ color: 'var(--accent-coral)' }} />,
+          onSelect: () => {
+            selectTask(null)
+            setActiveNav('routines')
+          }
+        },
+        {
+          id: '__toggle_routine__',
+          label: linkedRoutine.active ? 'Pause routine' : 'Resume routine',
+          icon: linkedRoutine.active ? (
+            <Pause size={13} style={{ color: 'var(--text-secondary)' }} />
+          ) : (
+            <Play size={13} style={{ color: 'var(--text-secondary)' }} />
+          ),
+          onSelect: () => void toggleRoutineActive(linkedRoutine.id)
+        }
+      ]
+    : [
+        {
+          id: 'daily',
+          label: 'Every day',
+          icon: <Repeat size={13} style={{ color: 'var(--text-muted)' }} />,
+          onSelect: () => void handleMakeRoutine('daily')
+        },
+        {
+          id: 'weekdays',
+          label: 'Weekdays',
+          hint: 'Mon–Fri',
+          icon: <Repeat size={13} style={{ color: 'var(--text-muted)' }} />,
+          onSelect: () => void handleMakeRoutine('weekdays')
+        },
+        {
+          id: 'weekly',
+          label: `Every ${baseWeekdayName}`,
+          hint: 'Weekly',
+          icon: <Repeat size={13} style={{ color: 'var(--text-muted)' }} />,
+          onSelect: () => void handleMakeRoutine('weekly')
+        },
+        {
+          id: 'monthly',
+          label: 'Monthly',
+          hint: `Day ${baseDayOfMonth}`,
+          icon: <Repeat size={13} style={{ color: 'var(--text-muted)' }} />,
+          onSelect: () => void handleMakeRoutine('monthly')
+        }
+      ]
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end pointer-events-none">
-      {/* Transparent Click-Away Layer (keeps calendar completely unobscured) */}
-      <div className="flex-1 pointer-events-auto" onClick={() => selectTask(null)} />
-
-      {/* Minimal Document-Flow Slide-Over Sheet */}
-      <aside
-        className="w-[416px] max-w-[92vw] h-full flex flex-col pointer-events-auto animate-drawer-in"
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6"
+      style={{
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        backdropFilter: 'blur(2px)'
+      }}
+      onClick={() => selectTask(null)}
+    >
+      {/* Centered Two-Column Modal */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Task details"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[820px] h-[min(640px,84vh)] rounded-2xl overflow-hidden flex flex-col animate-modal-in"
         style={{
-          backgroundColor: 'var(--bg-sidebar)',
-          borderLeft: '1px solid var(--border-subtle)',
-          boxShadow: 'var(--shadow-drawer)'
+          backgroundColor: 'var(--bg-canvas)',
+          border: '1px solid var(--border-strong)',
+          boxShadow: 'var(--shadow-modal)'
         }}
       >
-        {/* Quiet Floating Top Actions (no header bar or divider) */}
-        <div className="flex items-center justify-between px-6 pt-4 pb-1 shrink-0">
-          <span
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium transition-opacity duration-200"
-            style={{
-              color: 'var(--text-muted)',
-              opacity: noteDirty ? 1 : 0.65
-            }}
-          >
-            {noteDirty ? (
-              <Loader2 size={13} className="animate-spin" aria-label="Saving" />
+        {/* Top Bar: Breadcrumb on Left, Actions on Right */}
+        <header
+          className="h-[46px] px-5 flex items-center justify-between gap-3 shrink-0"
+          style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {linkedProject ? (
+              <button
+                type="button"
+                onClick={() => {
+                  selectProject(linkedProject.id)
+                  selectTask(null)
+                  setActiveNav('projects')
+                }}
+                className="inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)] min-w-0"
+                style={{ color: 'var(--text-primary)' }}
+                title="Open project"
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: linkedProject.color }}
+                />
+                <span className="truncate">{linkedProject.name}</span>
+              </button>
             ) : task.is_external_gcal ? (
-              'Google Calendar event'
-            ) : task.google_event_id ? (
-              'Synced to Google Calendar'
-            ) : null}
-          </span>
+              <span
+                className="inline-flex items-center gap-1.5 text-[12.5px] font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Calendar size={13.5} style={{ color: 'var(--text-muted)' }} />
+                Google Calendar
+              </span>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1.5 text-[12.5px] font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {!task.due_date ? (
+                  <Inbox size={13.5} style={{ color: 'var(--text-muted)' }} />
+                ) : (
+                  <Calendar size={13.5} style={{ color: 'var(--text-muted)' }} />
+                )}
+                {defaultBreadcrumbLabel}
+              </span>
+            )}
 
-          <div className="flex items-center gap-1">
+            {noteDirty && (
+              <Loader2
+                size={13}
+                className="animate-spin shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+                aria-label="Saving"
+              />
+            )}
+
+            {!noteDirty && task.google_event_id && !task.is_external_gcal && (
+              <span
+                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--accent-coral)' }}
+                />
+                Synced to Google Calendar
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
             {!task.is_external_gcal && (
               <>
                 <button
@@ -298,7 +530,7 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
                   className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--accent-coral-soft)] hover:text-[var(--accent-coral)]"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <Play size={13} />
+                  <Play size={13.5} />
                 </button>
                 <button
                   type="button"
@@ -321,683 +553,518 @@ function DetailDrawerContent({ task }: { task: Task }): React.JSX.Element {
               <X size={16} />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Single Continuous Document Sheet */}
-        <div className="flex-1 overflow-y-auto px-6 pt-2 pb-8 flex flex-col">
-          {/* Hero Checkbox + Borderless Title */}
-          <div className="flex items-start gap-3">
+        {/* Two-Column Body */}
+        <div className="flex-1 flex flex-col sm:flex-row min-h-0">
+          {/* Left Column: Title, Notes, Sub-tasks */}
+          <main className="flex-1 min-w-0 overflow-y-auto px-7 py-6 flex flex-col">
+            {/* Hero Checkbox + Title */}
+            <div className="flex items-start gap-3">
+              {!task.is_external_gcal && (
+                <div className="mt-[5px]">
+                  <TaskCheckbox checked={isDone} onToggle={() => void toggleTaskStatus(task.id)} />
+                </div>
+              )}
+              <textarea
+                ref={titleRef}
+                rows={1}
+                readOnly={task.is_external_gcal}
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value.replace(/\r?\n/g, ' '))}
+                onBlur={commitTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                }}
+                placeholder="Task title"
+                className="flex-1 min-w-0 bg-transparent font-display font-bold text-[20px] tracking-[-0.02em] leading-snug outline-none resize-none overflow-hidden break-words placeholder:text-[var(--text-muted)]"
+                style={{
+                  color: isDone ? 'var(--text-muted)' : 'var(--text-primary)',
+                  textDecoration: isDone ? 'line-through' : 'none',
+                  textDecorationColor: 'var(--accent-coral)'
+                }}
+              />
+            </div>
+
+            {/* Description / Markdown Notes */}
+            <div className={`flex items-start gap-2.5 mt-3 ${task.is_external_gcal ? '' : 'pl-7'}`}>
+              <AlignLeft
+                size={14}
+                className="mt-[4px] shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <div className="flex-1 min-w-0 min-h-[120px]">
+                <MarkdownEditor
+                  noteKey={`task-note-${task.id}`}
+                  initialMarkdown={taskNote?.content_md ?? ''}
+                  placeholder={task.is_external_gcal ? 'Add meeting notes...' : 'Description'}
+                  onSave={handleSaveTaskNote}
+                  onDirtyChange={setNoteDirty}
+                />
+              </div>
+            </div>
+
+            {/* Sub-tasks */}
             {!task.is_external_gcal && (
-              <div className="mt-[6px]">
-                <TaskCheckbox checked={isDone} onToggle={() => void toggleTaskStatus(task.id)} />
+              <div
+                className="mt-5 pt-4 pl-7"
+                style={{ borderTop: '1px solid var(--border-subtle)' }}
+              >
+                {task.subtasks.length > 0 && (
+                  <div className="flex items-center justify-between mb-2">
+                    <span
+                      className="text-[11.5px] font-semibold"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Sub-tasks
+                    </span>
+                    <span
+                      className="text-[11px] font-medium tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {doneSubtasksCount}/{task.subtasks.length}
+                    </span>
+                  </div>
+                )}
+
+                <div className="space-y-0.5">
+                  {task.subtasks.map((st) => (
+                    <div
+                      key={st.id}
+                      className="group flex items-center gap-2.5 py-1.5 px-1.5 -mx-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
+                    >
+                      <TaskCheckbox
+                        checked={st.done}
+                        onToggle={() => toggleSubtask(st.id)}
+                        size="sm"
+                      />
+                      <span
+                        className="flex-1 text-[13.5px] leading-snug"
+                        style={{
+                          color: st.done ? 'var(--text-muted)' : 'var(--text-primary)',
+                          textDecoration: st.done ? 'line-through' : 'none',
+                          textDecorationColor: 'var(--accent-coral)'
+                        }}
+                      >
+                        {st.title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeSubtask(st.id)}
+                        title="Remove sub-task"
+                        className="opacity-0 group-hover:opacity-100 p-1 rounded cursor-pointer hover:bg-[var(--bg-active)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={handleAddSubtask}
+                  className="flex items-center gap-2 py-1.5 px-1.5 -mx-1.5 mt-0.5 rounded-lg transition-colors focus-within:bg-[var(--bg-hover)]"
+                >
+                  <Plus size={14} style={{ color: 'var(--text-muted)' }} />
+                  <input
+                    type="text"
+                    value={newSubtaskTitle}
+                    onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                    placeholder={task.subtasks.length > 0 ? 'Add another sub-task' : 'Add sub-task'}
+                    className="flex-1 bg-transparent text-[13px] font-medium outline-none placeholder:text-[var(--text-muted)]"
+                    style={{ color: 'var(--text-primary)' }}
+                  />
+                </form>
               </div>
             )}
-            <textarea
-              ref={titleRef}
-              rows={1}
-              readOnly={task.is_external_gcal}
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value.replace(/\r?\n/g, ' '))}
-              onBlur={commitTitle}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  e.currentTarget.blur()
-                }
-              }}
-              placeholder="Task title"
-              className="flex-1 min-w-0 bg-transparent font-display font-bold text-[22px] tracking-[-0.025em] leading-snug outline-none resize-none overflow-hidden break-words placeholder:text-[var(--text-muted)]"
-              style={{
-                color: isDone ? 'var(--text-muted)' : 'var(--text-primary)',
-                textDecoration: isDone ? 'line-through' : 'none',
-                textDecorationColor: 'var(--accent-coral)'
-              }}
-            />
-          </div>
+          </main>
 
-          {/* Single Compact Inline Pill Strip */}
-          <div
-            ref={pillRowRef}
-            className={`relative flex flex-wrap items-center gap-1.5 mt-3.5 ${
-              task.is_external_gcal ? '' : 'pl-7'
-            }`}
+          {/* Right Metadata Sidebar */}
+          <aside
+            className="w-full sm:w-[272px] shrink-0 overflow-y-auto px-5 py-4 border-t sm:border-t-0 sm:border-l"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-canvas))',
+              borderColor: 'var(--border-subtle)'
+            }}
           >
             {task.is_external_gcal ? (
-              <>
-                {task.due_date && (
-                  <span
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      color: 'var(--text-primary)'
-                    }}
+              <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="pb-3.5">
+                  <div
+                    className="text-[11.5px] font-semibold mb-1.5"
+                    style={{ color: 'var(--text-muted)' }}
                   >
-                    <Calendar size={12} style={{ color: 'var(--text-secondary)' }} />
-                    {formatHumanDate(task.due_date)}
-                  </span>
+                    Date
+                  </div>
+                  <div
+                    className="flex items-center gap-2 text-[13px] font-medium"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Calendar size={13.5} style={{ color: 'var(--text-secondary)' }} />
+                    {dateDisplayLabel ?? 'No date'}
+                  </div>
+                </div>
+
+                {timeDisplayLabel && (
+                  <div className="py-3.5">
+                    <div
+                      className="text-[11.5px] font-semibold mb-1.5"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Time
+                    </div>
+                    <div
+                      className="flex items-center gap-2 text-[13px] font-medium tabular-nums"
+                      style={{ color: 'var(--accent-coral)' }}
+                    >
+                      <Clock size={13.5} />
+                      {timeDisplayLabel}
+                    </div>
+                  </div>
                 )}
-                <span
-                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium tabular-nums"
-                  style={{
-                    backgroundColor: 'var(--accent-coral-soft)',
-                    color: 'var(--accent-coral)'
-                  }}
-                >
-                  <Clock size={12} />
-                  {timeChipLabel}
-                </span>
-              </>
+
+                <div className="pt-3.5">
+                  <p
+                    className="text-[11.5px] leading-relaxed"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Synced from Google Calendar. Edit time or title in Google Calendar, or add local
+                    meeting notes on the left.
+                  </p>
+                </div>
+              </div>
             ) : (
-              <>
-                {/* Date Pill */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setOpenPopover((p) => (p === 'date' ? null : 'date'))}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
-                    style={{
-                      backgroundColor:
-                        openPopover === 'date' ? 'var(--bg-active)' : 'var(--bg-elevated)',
-                      color: task.due_date ? 'var(--text-primary)' : 'var(--text-muted)'
-                    }}
+              <div>
+                {/* 1. Project */}
+                <div className="pb-3" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div
+                    className="text-[11.5px] font-semibold mb-1"
+                    style={{ color: 'var(--text-muted)' }}
                   >
-                    <Calendar size={12} style={{ color: 'var(--text-secondary)' }} />
-                    {task.due_date ? formatHumanDate(task.due_date) : 'No date'}
-                  </button>
-
-                  {openPopover === 'date' && (
-                    <div
-                      className="absolute left-7 top-full mt-1.5 z-50 w-[210px] rounded-xl p-2 space-y-1 animate-modal-in"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-strong)',
-                        boxShadow: 'var(--shadow-modal)'
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleDueDateChange(todayKey)}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        Today
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDueDateChange(addDaysToKey(todayKey, 1))}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        Tomorrow
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDueDateChange(addDaysToKey(todayKey, 7))}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        Next week
-                      </button>
-                      <div
-                        className="pt-1 mt-1"
-                        style={{ borderTop: '1px solid var(--border-subtle)' }}
-                      >
-                        <input
-                          type="date"
-                          value={task.due_date ?? ''}
-                          onChange={(e) => handleDueDateChange(e.target.value)}
-                          className="w-full px-2 py-1 rounded-lg text-xs tabular-nums outline-none"
-                          style={{
-                            backgroundColor: 'var(--bg-canvas)',
-                            color: 'var(--text-primary)',
-                            border: '1px solid var(--border-subtle)'
-                          }}
-                        />
-                      </div>
-                      {task.due_date && (
-                        <button
-                          type="button"
-                          onClick={() => handleDueDateChange(null)}
-                          className="w-full text-left px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          Clear date
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Time & Duration Pill */}
-                <div>
+                    Project
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setOpenPopover((p) => (p === 'time' ? null : 'time'))}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
+                    onClick={(e) => openPickerFor('project', e.currentTarget)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
                     style={{
-                      backgroundColor:
-                        openPopover === 'time'
-                          ? 'var(--bg-active)'
-                          : task.scheduled_start
-                            ? 'var(--accent-coral-soft)'
-                            : 'var(--bg-elevated)',
-                      color: task.scheduled_start ? 'var(--accent-coral)' : 'var(--text-secondary)'
-                    }}
-                  >
-                    <Clock size={12} />
-                    {timeChipLabel}
-                  </button>
-
-                  {openPopover === 'time' && (
-                    <div
-                      className="absolute left-7 top-full mt-1.5 z-50 w-[236px] rounded-xl p-3 space-y-3 animate-modal-in"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-strong)',
-                        boxShadow: 'var(--shadow-modal)'
-                      }}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span
-                            className="text-[11px] font-medium"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            Start time
-                          </span>
-                          {task.scheduled_start && (
-                            <button
-                              type="button"
-                              onClick={handleUnschedule}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
-                              style={{ color: 'var(--danger)' }}
-                            >
-                              <CalendarOff size={10} />
-                              Unschedule
-                            </button>
-                          )}
-                        </div>
-                        <input
-                          type="time"
-                          step={900}
-                          value={scheduledTimeValue}
-                          onChange={(e) => handleScheduleTimeChange(e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium tabular-nums outline-none"
-                          style={{
-                            backgroundColor: 'var(--bg-canvas)',
-                            color: 'var(--text-primary)',
-                            border: '1px solid var(--border-subtle)'
-                          }}
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span
-                            className="text-[11px] font-medium"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            Duration
-                          </span>
-                          {!task.scheduled_start && task.duration_min !== null && (
-                            <button
-                              type="button"
-                              onClick={() => void updateTask({ id: task.id, duration_min: null })}
-                              className="text-[11px] font-medium cursor-pointer hover:underline"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              Clear
-                            </button>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-3 gap-1">
-                          {DURATION_PRESETS.map((mins) => {
-                            const active = task.duration_min === mins
-                            return (
-                              <button
-                                key={mins}
-                                type="button"
-                                onClick={() => handleDurationChange(mins)}
-                                className="py-1 rounded-md text-[11px] font-semibold tabular-nums cursor-pointer transition-colors"
-                                style={{
-                                  backgroundColor: active
-                                    ? 'var(--accent-coral-soft)'
-                                    : 'var(--bg-canvas)',
-                                  color: active ? 'var(--accent-coral)' : 'var(--text-secondary)'
-                                }}
-                              >
-                                {formatDuration(mins)}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Category Pill */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setOpenPopover((p) => (p === 'category' ? null : 'category'))}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
-                    style={{
-                      backgroundColor:
-                        openPopover === 'category' ? 'var(--bg-active)' : 'var(--bg-elevated)',
-                      color: categoryMeta ? 'var(--text-secondary)' : 'var(--text-muted)'
-                    }}
-                  >
-                    {categoryMeta && (
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: categoryMeta.color }}
-                      />
-                    )}
-                    {categoryMeta ? categoryMeta.shortLabel : 'Category'}
-                  </button>
-
-                  {openPopover === 'category' && (
-                    <div
-                      className="absolute left-7 top-full mt-1.5 z-50 w-[200px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-strong)',
-                        boxShadow: 'var(--shadow-modal)'
-                      }}
-                    >
-                      {CATEGORIES.map((cat) => {
-                        const meta = CATEGORY_META[cat]
-                        const active = task.category === cat
-                        return (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={() => {
-                              void updateTask({ id: task.id, category: cat })
-                              setOpenPopover(null)
-                            }}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            <span className="flex items-center gap-2">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full"
-                                style={{ backgroundColor: meta.color }}
-                              />
-                              {meta.label}
-                            </span>
-                            {active && <Check size={12} style={{ color: 'var(--accent-coral)' }} />}
-                          </button>
-                        )
-                      })}
-                      {task.category && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void updateTask({ id: task.id, category: null })
-                            setOpenPopover(null)
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          Clear category
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Project Pill */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setOpenPopover((p) => (p === 'project' ? null : 'project'))}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
-                    style={{
-                      backgroundColor:
-                        openPopover === 'project' ? 'var(--bg-active)' : 'var(--bg-elevated)',
-                      color: linkedProject ? 'var(--text-primary)' : 'var(--text-muted)'
+                      backgroundColor: openPicker === 'project' ? 'var(--bg-active)' : undefined,
+                      color: linkedProject ? 'var(--text-primary)' : 'var(--text-secondary)'
                     }}
                   >
                     {linkedProject ? (
                       <span
-                        className="w-2 h-2 rounded-full shrink-0"
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: linkedProject.color }}
                       />
                     ) : (
-                      <FolderKanban size={11.5} />
+                      <FolderKanban
+                        size={13.5}
+                        className="shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
                     )}
-                    <span className="max-w-[120px] truncate">
-                      {linkedProject ? linkedProject.name : 'Project'}
-                    </span>
+                    <span className="truncate">{linkedProject ? linkedProject.name : 'Inbox'}</span>
                   </button>
-
-                  {openPopover === 'project' && (
-                    <div
-                      className="absolute left-7 top-full mt-1.5 z-50 w-[224px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-strong)',
-                        boxShadow: 'var(--shadow-modal)'
-                      }}
-                    >
-                      {projects.filter((p) => p.status === 'active').length === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenPopover(null)
-                            selectTask(null)
-                            setActiveNav('projects')
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                          style={{ color: 'var(--accent-coral)' }}
-                        >
-                          Create a project...
-                        </button>
-                      ) : (
-                        <>
-                          {projects
-                            .filter((p) => p.status === 'active')
-                            .map((proj) => {
-                              const active = task.project_id === proj.id
-                              return (
-                                <button
-                                  key={proj.id}
-                                  type="button"
-                                  onClick={() => {
-                                    void updateTask({ id: task.id, project_id: proj.id })
-                                    setOpenPopover(null)
-                                  }}
-                                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                                  style={{ color: 'var(--text-primary)' }}
-                                >
-                                  <span className="flex items-center gap-2 min-w-0">
-                                    <span
-                                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                                      style={{ backgroundColor: proj.color }}
-                                    />
-                                    <span className="truncate">{proj.name}</span>
-                                  </span>
-                                  {active && (
-                                    <Check
-                                      size={12}
-                                      className="shrink-0"
-                                      style={{ color: 'var(--accent-coral)' }}
-                                    />
-                                  )}
-                                </button>
-                              )
-                            })}
-                          {linkedProject && (
-                            <>
-                              <div
-                                className="my-1"
-                                style={{ borderTop: '1px solid var(--border-subtle)' }}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  selectProject(linkedProject.id)
-                                  setOpenPopover(null)
-                                  selectTask(null)
-                                  setActiveNav('projects')
-                                }}
-                                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                Open project
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void updateTask({ id: task.id, project_id: null })
-                                  setOpenPopover(null)
-                                }}
-                                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                                style={{ color: 'var(--text-muted)' }}
-                              >
-                                Remove from project
-                              </button>
-                            </>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
                 </div>
 
-                {/* Repeat / Routine Pill */}
-                <div>
+                {/* 2. Date */}
+                <div className="py-3" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span
+                      className="text-[11.5px] font-semibold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Date
+                    </span>
+                    {task.due_date && (
+                      <button
+                        type="button"
+                        onClick={() => handleDateChange(null, null)}
+                        title="Clear date"
+                        className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setOpenPopover((p) => (p === 'repeat' ? null : 'repeat'))}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
+                    onClick={(e) => openPickerFor('date', e.currentTarget)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
                     style={{
-                      backgroundColor:
-                        openPopover === 'repeat'
-                          ? 'var(--bg-active)'
-                          : linkedRoutine
-                            ? 'var(--accent-coral-soft)'
-                            : 'var(--bg-elevated)',
+                      backgroundColor: openPicker === 'date' ? 'var(--bg-active)' : undefined,
+                      color: isMultiDayTask(task)
+                        ? 'var(--accent-coral)'
+                        : dateDisplayLabel
+                          ? 'var(--text-primary)'
+                          : 'var(--text-muted)'
+                    }}
+                  >
+                    <Calendar
+                      size={13.5}
+                      className="shrink-0"
+                      style={{
+                        color: isMultiDayTask(task)
+                          ? 'var(--accent-coral)'
+                          : dateDisplayLabel
+                            ? 'var(--text-secondary)'
+                            : 'var(--text-muted)'
+                      }}
+                    />
+                    <span className="truncate">{dateDisplayLabel ?? 'Add date'}</span>
+                  </button>
+                </div>
+
+                {/* 3. Time & Duration */}
+                <div className="py-3" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span
+                      className="text-[11.5px] font-semibold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Time & Duration
+                    </span>
+                    {task.scheduled_start ? (
+                      <button
+                        type="button"
+                        onClick={() => handleTimeChange(null)}
+                        title="Unschedule"
+                        className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <CalendarOff size={12} />
+                      </button>
+                    ) : task.duration_min !== null ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDurationChange(null)}
+                        title="Clear duration"
+                        className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X size={12} />
+                      </button>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => openPickerFor('time', e.currentTarget)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[13px] font-medium tabular-nums transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: openPicker === 'time' ? 'var(--bg-active)' : undefined,
+                      color: task.scheduled_start
+                        ? 'var(--accent-coral)'
+                        : timeDisplayLabel
+                          ? 'var(--text-primary)'
+                          : 'var(--text-muted)'
+                    }}
+                  >
+                    <Clock
+                      size={13.5}
+                      className="shrink-0"
+                      style={{
+                        color: task.scheduled_start
+                          ? 'var(--accent-coral)'
+                          : timeDisplayLabel
+                            ? 'var(--text-secondary)'
+                            : 'var(--text-muted)'
+                      }}
+                    />
+                    <span className="truncate">{timeDisplayLabel ?? 'Add time'}</span>
+                  </button>
+                </div>
+
+                {/* 4. Category */}
+                <div className="py-3" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span
+                      className="text-[11.5px] font-semibold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Category
+                    </span>
+                    {task.category && (
+                      <button
+                        type="button"
+                        onClick={() => void updateTask({ id: task.id, category: null })}
+                        title="Clear category"
+                        className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => openPickerFor('category', e.currentTarget)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: openPicker === 'category' ? 'var(--bg-active)' : undefined,
+                      color: categoryMeta ? 'var(--text-primary)' : 'var(--text-muted)'
+                    }}
+                  >
+                    {categoryMeta ? (
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: categoryMeta.color }}
+                      />
+                    ) : (
+                      <Tag
+                        size={13.5}
+                        className="shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                    )}
+                    <span className="truncate">{categoryMeta ? categoryMeta.label : 'None'}</span>
+                  </button>
+                </div>
+
+                {/* 5. Repeat / Routine */}
+                <div className="py-3" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div
+                    className="text-[11.5px] font-semibold mb-1"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Repeat
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => openPickerFor('repeat', e.currentTarget)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: openPicker === 'repeat' ? 'var(--bg-active)' : undefined,
                       color: linkedRoutine ? 'var(--accent-coral)' : 'var(--text-muted)'
                     }}
                   >
-                    <Repeat size={11.5} />
-                    {linkedRoutine ? formatRecurrenceSummary(linkedRoutine) : 'Repeat'}
-                  </button>
-
-                  {openPopover === 'repeat' && (
-                    <div
-                      className="absolute left-7 top-full mt-1.5 z-50 w-[224px] rounded-xl p-1.5 space-y-0.5 animate-modal-in"
+                    <Repeat
+                      size={13.5}
+                      className="shrink-0"
                       style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-strong)',
-                        boxShadow: 'var(--shadow-modal)'
+                        color: linkedRoutine ? 'var(--accent-coral)' : 'var(--text-muted)'
                       }}
-                    >
-                      {linkedRoutine ? (
-                        <>
-                          <div className="px-2.5 py-1.5">
-                            <div
-                              className="text-xs font-semibold"
-                              style={{ color: 'var(--text-primary)' }}
-                            >
-                              {formatRecurrenceSummary(linkedRoutine)}
-                            </div>
-                            <div
-                              className="text-[11px] mt-0.5"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              {linkedRoutine.active ? 'Active · 14 days ahead' : 'Paused routine'}
-                            </div>
-                          </div>
-                          <div
-                            className="my-1"
-                            style={{ borderTop: '1px solid var(--border-subtle)' }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenPopover(null)
-                              selectTask(null)
-                              setActiveNav('routines')
-                            }}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            <Repeat size={12} />
-                            Manage in Routines
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void toggleRoutineActive(linkedRoutine.id)
-                              setOpenPopover(null)
-                            }}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            {linkedRoutine.active ? <Pause size={12} /> : <Play size={12} />}
-                            {linkedRoutine.active ? 'Pause routine' : 'Resume routine'}
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <div
-                            className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            Make repeating routine
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleMakeRoutine('daily')}
-                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            Every day
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleMakeRoutine('weekdays')}
-                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            Weekdays (Mon–Fri)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleMakeRoutine('weekly')}
-                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            Every {baseWeekdayName}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleMakeRoutine('monthly')}
-                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            Monthly on day {baseDayOfMonth}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Inline Tag Pill */}
-                {editingTag ? (
-                  <div
-                    className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md"
-                    style={{ backgroundColor: 'var(--bg-elevated)' }}
-                  >
-                    <Hash size={11} style={{ color: 'var(--text-muted)' }} />
-                    <input
-                      ref={tagInputRef}
-                      type="text"
-                      value={tagDraft}
-                      onChange={(e) => setTagDraft(e.target.value)}
-                      onBlur={commitTag}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitTag()
-                        if (e.key === 'Escape') {
-                          setTagDraft(task.tag ?? '')
-                          setEditingTag(false)
-                        }
-                      }}
-                      placeholder="tag"
-                      className="w-20 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
-                      style={{ color: 'var(--text-primary)' }}
                     />
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenPopover(null)
-                      setEditingTag(true)
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--bg-active)]"
-                    style={{
-                      backgroundColor: task.tag ? 'var(--bg-elevated)' : 'transparent',
-                      color: task.tag ? 'var(--text-secondary)' : 'var(--text-muted)'
-                    }}
-                  >
-                    <Hash size={11} />
-                    {task.tag ?? 'tag'}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Quiet Hairline Separator */}
-          <div className="h-px my-5" style={{ backgroundColor: 'var(--border-subtle)' }} />
-
-          {/* Borderless Markdown Notes directly on the sheet */}
-          <div className="flex-1 min-h-[160px] pl-1">
-            <MarkdownEditor
-              noteKey={`task-note-${task.id}`}
-              initialMarkdown={taskNote?.content_md ?? ''}
-              placeholder={task.is_external_gcal ? 'Add meeting notes...' : 'Add notes...'}
-              onSave={handleSaveTaskNote}
-              onDirtyChange={setNoteDirty}
-            />
-          </div>
-
-          {/* Minimal Subtasks Section tucked cleanly at bottom */}
-          {!task.is_external_gcal && (
-            <div
-              className="mt-6 pt-4 space-y-1"
-              style={{ borderTop: '1px solid var(--border-subtle)' }}
-            >
-              {task.subtasks.map((st) => (
-                <div
-                  key={st.id}
-                  className="group flex items-center gap-2.5 py-1.5 px-1 rounded-lg hover:bg-[var(--bg-hover)]"
-                >
-                  <TaskCheckbox checked={st.done} onToggle={() => toggleSubtask(st.id)} size="sm" />
-                  <span
-                    className="flex-1 text-[13.5px]"
-                    style={{
-                      color: st.done ? 'var(--text-muted)' : 'var(--text-primary)',
-                      textDecoration: st.done ? 'line-through' : 'none',
-                      textDecorationColor: 'var(--accent-coral)'
-                    }}
-                  >
-                    {st.title}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => removeSubtask(st.id)}
-                    className="opacity-0 group-hover:opacity-100 p-1 rounded cursor-pointer hover:bg-[var(--bg-active)]"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    <X size={12} />
+                    <span className="truncate">
+                      {linkedRoutine ? formatRecurrenceSummary(linkedRoutine) : 'Does not repeat'}
+                    </span>
                   </button>
                 </div>
-              ))}
 
-              <form onSubmit={handleAddSubtask} className="flex items-center gap-2.5 py-1.5 px-1">
-                <Plus size={14} style={{ color: 'var(--text-muted)' }} />
-                <input
-                  type="text"
-                  value={newSubtaskTitle}
-                  onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                  placeholder={
-                    task.subtasks.length > 0 ? 'Add another subtask...' : 'Add subtask...'
-                  }
-                  className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--text-muted)]"
-                  style={{ color: 'var(--text-primary)' }}
-                />
-              </form>
-            </div>
-          )}
+                {/* 6. Tag */}
+                <div className="pt-3">
+                  <div className="flex items-center justify-between mb-1">
+                    <span
+                      className="text-[11.5px] font-semibold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Tag
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => openPickerFor('tag', e.currentTarget)}
+                      title={task.tag ? 'Change tag' : 'Add tag'}
+                      className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <Plus size={13} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => openPickerFor('tag', e.currentTarget)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: openPicker === 'tag' ? 'var(--bg-active)' : undefined,
+                      color: task.tag ? 'var(--text-primary)' : 'var(--text-muted)'
+                    }}
+                  >
+                    <Hash
+                      size={13.5}
+                      className="shrink-0"
+                      style={{ color: task.tag ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+                    />
+                    <span className="truncate">{task.tag ?? 'Add tag'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </aside>
         </div>
-      </aside>
+      </div>
+
+      {/* Floating Portal Pickers */}
+      <SelectPopover
+        open={openPicker === 'project'}
+        anchorEl={anchorEl}
+        onClose={closePicker}
+        width={260}
+        align="right"
+        searchable
+        searchPlaceholder="Type a project..."
+        options={projectOptions}
+        footerOptions={projectFooterOptions}
+      />
+
+      <DatePickerPopover
+        open={openPicker === 'date'}
+        anchorEl={anchorEl}
+        onClose={closePicker}
+        value={task.due_date}
+        endDate={task.end_date}
+        allowRange
+        align="right"
+        onChange={handleDateChange}
+      />
+
+      <TimePickerPopover
+        open={openPicker === 'time'}
+        anchorEl={anchorEl}
+        onClose={closePicker}
+        value={scheduledTimeValue}
+        durationMin={task.duration_min}
+        showDuration
+        align="right"
+        onChangeTime={handleTimeChange}
+        onChangeDuration={handleDurationChange}
+      />
+
+      <SelectPopover
+        open={openPicker === 'category'}
+        anchorEl={anchorEl}
+        onClose={closePicker}
+        width={244}
+        align="right"
+        headerText="Category"
+        options={categoryOptions}
+        footerOptions={categoryFooterOptions}
+      />
+
+      <SelectPopover
+        open={openPicker === 'repeat'}
+        anchorEl={anchorEl}
+        onClose={closePicker}
+        width={256}
+        align="right"
+        headerText={
+          linkedRoutine ? formatRecurrenceSummary(linkedRoutine) : 'Make repeating routine'
+        }
+        options={repeatOptions}
+      />
+
+      <TagPickerPopover
+        open={openPicker === 'tag'}
+        anchorEl={anchorEl}
+        onClose={closePicker}
+        value={task.tag}
+        existingTags={existingTags}
+        align="right"
+        onChange={(tag) => void updateTask({ id: task.id, tag })}
+      />
     </div>
   )
 }

@@ -1,16 +1,30 @@
 import { useRef } from 'react'
-import { CalendarArrowUp, CheckSquare, Clock, GripVertical, Repeat } from 'lucide-react'
+import { Calendar, CalendarArrowUp, CheckSquare, Clock, GripVertical, Repeat } from 'lucide-react'
 import { CATEGORY_META, type Task } from '@shared/types'
 import { useJotStore } from '@renderer/store/useJotStore'
-import { formatDuration, formatTimeShort, getTodayKey } from '@renderer/utils/dateUtils'
+import {
+  addDaysToKey,
+  diffDaysBetweenKeys,
+  formatDateSpan,
+  formatDuration,
+  formatTimeShort,
+  getTaskSpanInfo,
+  getTodayKey,
+  isMultiDayTask
+} from '@renderer/utils/dateUtils'
 import { HandDrawnStrike, TaskCheckbox } from './HandDrawnStrike'
 
 interface TaskRowProps {
   task: Task
   showMoveToToday?: boolean
+  contextDate?: string
 }
 
-export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.JSX.Element {
+export function TaskRow({
+  task,
+  showMoveToToday = false,
+  contextDate
+}: TaskRowProps): React.JSX.Element {
   const selectedTaskId = useJotStore((s) => s.selectedTaskId)
   const projects = useJotStore((s) => s.projects)
   const selectTask = useJotStore((s) => s.selectTask)
@@ -30,11 +44,14 @@ export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.
     : null
   const completedSubtasks = task.subtasks.filter((st) => st.done).length
   const totalSubtasks = task.subtasks.length
+  const isMultiDay = isMultiDayTask(task)
+  const spanInfo = contextDate ? getTaskSpanInfo(task, contextDate) : null
   const hasMetadata = Boolean(
     task.duration_min ||
     task.tag ||
     task.category ||
     linkedProject ||
+    isMultiDay ||
     task.scheduled_start ||
     totalSubtasks > 0 ||
     task.routine_id
@@ -81,9 +98,15 @@ export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.
 
   const handleMoveToToday = (e: React.MouseEvent): void => {
     e.stopPropagation()
+    const today = getTodayKey()
+    const nextEndDate =
+      isMultiDay && task.due_date && task.end_date
+        ? addDaysToKey(today, diffDaysBetweenKeys(task.due_date, task.end_date))
+        : null
     void updateTask({
       id: task.id,
-      due_date: getTodayKey(),
+      due_date: today,
+      end_date: nextEndDate,
       scheduled_start: null,
       scheduled_end: null
     })
@@ -177,6 +200,23 @@ export function TaskRow({ task, showMoveToToday = false }: TaskRowProps): React.
                   style={{ backgroundColor: linkedProject.color }}
                 />
                 <span className="truncate">{linkedProject.name}</span>
+              </span>
+            )}
+
+            {/* Multi-Day Span Badge */}
+            {isMultiDay && task.due_date && task.end_date && (
+              <span
+                title={formatDateSpan(task.due_date, task.end_date)}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums"
+                style={{
+                  backgroundColor: 'var(--accent-coral-soft)',
+                  color: 'var(--accent-coral)'
+                }}
+              >
+                <Calendar size={10} />
+                {spanInfo
+                  ? `Day ${spanInfo.dayIndex}/${spanInfo.totalDays}`
+                  : formatDateSpan(task.due_date, task.end_date)}
               </span>
             )}
 
