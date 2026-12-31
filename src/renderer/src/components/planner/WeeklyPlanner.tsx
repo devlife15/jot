@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlignLeft,
+  Calendar,
+  CheckCircle2,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Clock,
-  GripVertical,
+  Inbox,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -20,6 +24,7 @@ import {
   formatDateKey,
   formatDateSpan,
   formatDuration,
+  formatHumanDate,
   formatTimeShort,
   formatWeekdayShort,
   getCalendarDays,
@@ -29,7 +34,6 @@ import {
   isTaskOverdue,
   minutesFromMidnight
 } from '@renderer/utils/dateUtils'
-import { parseQuickTaskInput } from '@renderer/utils/taskParser'
 import { HandDrawnStrike, TaskCheckbox } from '@renderer/components/tasks/HandDrawnStrike'
 
 interface WeeklyGoal {
@@ -73,9 +77,9 @@ function getEffectiveDate(task: Task): string | null {
 
 export function WeeklyPlanner(): React.JSX.Element {
   const tasks = useJotStore((s) => s.tasks)
+  const notes = useJotStore((s) => s.notes)
   const selectedTaskId = useJotStore((s) => s.selectedTaskId)
   const selectTask = useJotStore((s) => s.selectTask)
-  const createTask = useJotStore((s) => s.createTask)
   const updateTask = useJotStore((s) => s.updateTask)
   const toggleTaskStatus = useJotStore((s) => s.toggleTaskStatus)
   const showToast = useJotStore((s) => s.showToast)
@@ -85,8 +89,8 @@ export function WeeklyPlanner(): React.JSX.Element {
   const [backlogOpen, setBacklogOpen] = useState<boolean>(true)
   const [backlogTab, setBacklogTab] = useState<'inbox' | 'overdue'>('inbox')
 
-  // Inline quick-add per day column
-  const [dayDrafts, setDayDrafts] = useState<Record<string, string>>({})
+  // Completed tasks collapsed by default per day column
+  const [expandedDoneDays, setExpandedDoneDays] = useState<Record<string, boolean>>({})
 
   // Weekly Focus / Intentions persisted in app_settings under weekly_goals:<mondayDate>
   const [goals, setGoals] = useState<WeeklyGoal[]>([])
@@ -101,6 +105,17 @@ export function WeeklyPlanner(): React.JSX.Element {
   const weekDayKeys = useMemo(() => weekDays.map(formatDateKey), [weekDays])
   const mondayKey = weekDayKeys[0]
   const weekNumber = useMemo(() => getIsoWeekNumber(weekDays[0]), [weekDays])
+
+  // Track which tasks have non-empty notes for Trello-style note indicator icon
+  const taskIdsWithNotes = useMemo(() => {
+    const set = new Set<string>()
+    for (const n of notes) {
+      if (n.kind === 'task' && n.task_id && n.content_md.trim().length > 0) {
+        set.add(n.task_id)
+      }
+    }
+    return set
+  }, [notes])
 
   // Load weekly goals when switching weeks
   useEffect(() => {
@@ -154,6 +169,10 @@ export function WeeklyPlanner(): React.JSX.Element {
   const removeGoal = (id: string): void => {
     const next = goals.filter((g) => g.id !== id)
     void persistGoals(next)
+  }
+
+  const toggleDayDoneExpanded = (dateKey: string): void => {
+    setExpandedDoneDays((prev) => ({ ...prev, [dateKey]: !prev[dateKey] }))
   }
 
   // Categorize tasks for Backlog and the 7 week columns
@@ -343,21 +362,6 @@ export function WeeklyPlanner(): React.JSX.Element {
     window.addEventListener('pointercancel', onUp)
   }
 
-  const handleDayQuickAdd = (dateKey: string, e: React.FormEvent): void => {
-    e.preventDefault()
-    const raw = (dayDrafts[dateKey] ?? '').trim()
-    if (!raw) return
-    const parsed = parseQuickTaskInput(raw)
-    void createTask({
-      title: parsed.title,
-      duration_min: parsed.duration_min,
-      tag: parsed.tag,
-      category: parsed.category,
-      due_date: dateKey
-    })
-    setDayDrafts((prev) => ({ ...prev, [dateKey]: '' }))
-  }
-
   const backlogList = backlogTab === 'inbox' ? inboxTasks : overdueTasks
 
   return (
@@ -368,7 +372,10 @@ export function WeeklyPlanner(): React.JSX.Element {
       {/* Top Planner Header */}
       <header
         className="flex items-center justify-between px-5 h-[58px] shrink-0"
-        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          borderBottom: '1px solid var(--border-subtle)'
+        }}
       >
         <div className="flex items-center gap-3 min-w-0">
           <button
@@ -464,7 +471,7 @@ export function WeeklyPlanner(): React.JSX.Element {
             key={g.id}
             className="group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs"
             style={{
-              backgroundColor: 'var(--bg-canvas)',
+              backgroundColor: 'var(--bg-popover)',
               border: '1px solid var(--border-subtle)'
             }}
           >
@@ -509,7 +516,7 @@ export function WeeklyPlanner(): React.JSX.Element {
               placeholder="e.g. Ship v1 installer..."
               className="px-2.5 py-1 rounded-lg text-xs outline-none w-48 placeholder:text-[var(--text-muted)]"
               style={{
-                backgroundColor: 'var(--bg-canvas)',
+                backgroundColor: 'var(--bg-popover)',
                 color: 'var(--text-primary)',
                 border: '1px solid var(--accent-coral)'
               }}
@@ -528,13 +535,13 @@ export function WeeklyPlanner(): React.JSX.Element {
         )}
       </div>
 
-      {/* Main Split: Collapsible Backlog Tray + 7-Column Mon-Sun Board */}
+      {/* Main Split: Pinned Backlog Dock + Horizontally Scrolling Trello Board */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Backlog Tray (Inbox / Overdue) */}
+        {/* Pinned Left Backlog Dock (always accessible while scrolling across Mon-Sun) */}
         {backlogOpen && (
           <aside
             data-planner-drop="inbox"
-            className="w-[264px] shrink-0 flex flex-col h-full overflow-hidden transition-colors"
+            className="w-[276px] shrink-0 flex flex-col h-full overflow-hidden transition-colors"
             style={{
               backgroundColor:
                 dragState?.hoverTarget === 'inbox'
@@ -543,9 +550,9 @@ export function WeeklyPlanner(): React.JSX.Element {
               borderRight: '1px solid var(--border-strong)'
             }}
           >
-            <div className="p-3 shrink-0">
+            <div className="px-3 pt-3 pb-2.5 shrink-0">
               <div
-                className="grid grid-cols-2 p-0.5 rounded-lg"
+                className="grid grid-cols-2 p-1 rounded-xl"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   border: '1px solid var(--border-subtle)'
@@ -554,10 +561,11 @@ export function WeeklyPlanner(): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => setBacklogTab('inbox')}
-                  className="py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors"
+                  className="py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition-all"
                   style={{
-                    backgroundColor: backlogTab === 'inbox' ? 'var(--bg-canvas)' : 'transparent',
-                    color: backlogTab === 'inbox' ? 'var(--text-primary)' : 'var(--text-secondary)'
+                    backgroundColor: backlogTab === 'inbox' ? 'var(--bg-popover)' : 'transparent',
+                    color: backlogTab === 'inbox' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    boxShadow: backlogTab === 'inbox' ? '0 1px 2px rgba(0, 0, 0, 0.08)' : 'none'
                   }}
                 >
                   Inbox ({inboxTasks.length})
@@ -565,11 +573,12 @@ export function WeeklyPlanner(): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => setBacklogTab('overdue')}
-                  className="py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors"
+                  className="py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition-all"
                   style={{
-                    backgroundColor: backlogTab === 'overdue' ? 'var(--bg-canvas)' : 'transparent',
+                    backgroundColor: backlogTab === 'overdue' ? 'var(--bg-popover)' : 'transparent',
                     color:
-                      backlogTab === 'overdue' ? 'var(--text-primary)' : 'var(--text-secondary)'
+                      backlogTab === 'overdue' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    boxShadow: backlogTab === 'overdue' ? '0 1px 2px rgba(0, 0, 0, 0.08)' : 'none'
                   }}
                 >
                   Overdue ({overdueTasks.length})
@@ -577,21 +586,29 @@ export function WeeklyPlanner(): React.JSX.Element {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-1.5">
+            <div className="flex-1 overflow-y-auto px-3 pb-4 space-y-2">
               {backlogList.length === 0 ? (
                 <div
-                  className="px-3 py-8 text-center text-xs rounded-xl"
-                  style={{ color: 'var(--text-muted)' }}
+                  className="px-4 py-10 text-center rounded-xl border border-dashed flex flex-col items-center gap-2"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-muted)'
+                  }}
                 >
-                  {backlogTab === 'inbox'
-                    ? 'Inbox is empty. Drop tasks here to unschedule.'
-                    : 'No overdue tasks. All caught up.'}
+                  <Inbox size={18} strokeWidth={1.6} />
+                  <span className="text-[12px] leading-relaxed">
+                    {backlogTab === 'inbox'
+                      ? 'Inbox is empty. Drop cards here to unschedule.'
+                      : 'No overdue tasks. All caught up.'}
+                  </span>
                 </div>
               ) : (
                 backlogList.map((task) => (
                   <PlannerTaskCard
                     key={task.id}
                     task={task}
+                    hasNotes={taskIdsWithNotes.has(task.id)}
+                    showDueDate={backlogTab === 'overdue'}
                     isSelected={selectedTaskId === task.id}
                     isDragging={dragState?.task.id === task.id}
                     onPointerDown={(e) => beginCardDrag(task, e)}
@@ -607,58 +624,66 @@ export function WeeklyPlanner(): React.JSX.Element {
           </aside>
         )}
 
-        {/* 7-Column Mon -> Sun Horizontal Board */}
-        <div className="flex-1 overflow-x-auto overflow-y-hidden flex min-w-0">
-          <div className="flex flex-1 min-w-[1120px] h-full">
+        {/* Trello Board Canvas with Soft Theme Wash & Horizontally Scrolling Day Trays */}
+        <div
+          className="flex-1 overflow-x-auto overflow-y-hidden min-w-0"
+          style={{
+            background:
+              'linear-gradient(135deg, color-mix(in srgb, var(--accent-coral) 8%, var(--bg-elevated)) 0%, color-mix(in srgb, var(--accent-coral) 3%, var(--bg-elevated)) 52%, color-mix(in srgb, var(--accent-coral) 10%, var(--bg-sidebar)) 100%)'
+          }}
+        >
+          <div className="flex items-start gap-3.5 p-4 h-full w-max min-w-full">
             {weekDays.map((day, idx) => {
               const dateKey = weekDayKeys[idx]
               const isToday = dateKey === todayKey
               const isDropHover = dragState?.hoverTarget === dateKey
               const dayTasks = tasksByDay.get(dateKey) ?? []
+              const openTasks = dayTasks.filter((t) => t.status === 'todo')
+              const doneTasks = dayTasks.filter((t) => t.status === 'done')
               const dayExternal = externalByDay.get(dateKey) ?? []
+              const showDone = Boolean(expandedDoneDays[dateKey])
 
               const plannedMinutes =
-                dayTasks
-                  .filter((t) => t.status === 'todo')
-                  .reduce((sum, t) => sum + (t.duration_min ?? 0), 0) +
+                openTasks.reduce((sum, t) => sum + (t.duration_min ?? 0), 0) +
                 dayExternal.reduce((sum, t) => sum + (t.duration_min ?? 0), 0)
 
               const loadRatio = Math.min(1, plannedMinutes / DAILY_CAPACITY_MIN)
               const isOverloaded = plannedMinutes > 7.5 * 60
+              const hasOpenItems = openTasks.length > 0 || dayExternal.length > 0
 
               return (
                 <section
                   key={dateKey}
                   data-planner-drop={dateKey}
-                  className="flex-1 min-w-[160px] flex flex-col h-full transition-colors"
+                  className="w-[276px] shrink-0 max-h-full flex flex-col rounded-2xl overflow-hidden transition-all duration-150"
                   style={{
-                    borderRight:
-                      idx === weekDays.length - 1 ? 'none' : '1px solid var(--border-subtle)',
                     backgroundColor: isDropHover
-                      ? 'var(--accent-coral-soft)'
-                      : isToday
-                        ? 'var(--accent-coral-tint)'
-                        : 'transparent'
+                      ? 'color-mix(in srgb, var(--accent-coral) 16%, var(--bg-sidebar))'
+                      : 'color-mix(in srgb, var(--bg-sidebar) 86%, var(--bg-canvas))',
+                    border: isDropHover
+                      ? '1.5px solid var(--accent-coral)'
+                      : '1px solid var(--border-subtle)',
+                    boxShadow: isDropHover
+                      ? '0 8px 24px rgba(0, 0, 0, 0.12)'
+                      : '0 2px 10px rgba(0, 0, 0, 0.05)'
                   }}
                 >
-                  {/* Day Column Header */}
-                  <div
-                    className="px-3 pt-3 pb-2.5 shrink-0"
-                    style={{ borderBottom: '1px solid var(--border-subtle)' }}
-                  >
+                  {/* Trello Tray Header */}
+                  <div className="px-3.5 pt-3 pb-2.5 shrink-0">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <span
-                          className="text-[11px] font-semibold uppercase tracking-wider"
+                          className="text-[11.5px] font-bold uppercase tracking-wider"
                           style={{
                             color: isToday ? 'var(--accent-coral)' : 'var(--text-secondary)'
                           }}
                         >
                           {formatWeekdayShort(day)}
                         </span>
-                        <span className="relative inline-flex items-center justify-center w-6 h-6">
+
+                        <span className="relative inline-flex items-center justify-center w-[28px] h-[26px]">
                           <span
-                            className="font-display font-bold text-[14px] tabular-nums relative z-10"
+                            className="font-display font-bold text-[12.5px] tabular-nums relative z-10"
                             style={{
                               color: isToday ? 'var(--accent-coral)' : 'var(--text-primary)'
                             }}
@@ -668,15 +693,16 @@ export function WeeklyPlanner(): React.JSX.Element {
                           {isToday && (
                             <svg
                               aria-hidden="true"
-                              viewBox="0 0 28 28"
+                              viewBox="0 0 44 40"
                               className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
                             >
                               <path
-                                d="M14 2 C 21.5 1.5, 26.5 6.8, 26 14 C 25.5 21.2, 20.5 26, 13.5 25.6 C 6.4 25.2, 1.8 20.4, 2.3 13.4 C 2.8 6.8, 8.6 1.9, 15.8 2.8"
+                                d="M22 3 C 33.5 2.2, 41.5 9.8, 40.8 20.2 C 40.1 30.8, 31.8 37.6, 21.4 37 C 10.4 36.4, 2.8 29.5, 3.6 19.2 C 4.4 9.5, 13.4 2.8, 24.8 4.1"
                                 fill="none"
                                 stroke="var(--accent-coral)"
-                                strokeWidth="1.6"
+                                strokeWidth="2.1"
                                 strokeLinecap="round"
+                                opacity="0.92"
                               />
                             </svg>
                           )}
@@ -684,7 +710,7 @@ export function WeeklyPlanner(): React.JSX.Element {
                       </div>
 
                       <span
-                        className="text-[11px] font-medium tabular-nums"
+                        className="text-[11px] font-semibold tabular-nums"
                         style={{
                           color: isOverloaded
                             ? 'var(--danger)'
@@ -697,9 +723,9 @@ export function WeeklyPlanner(): React.JSX.Element {
                       </span>
                     </div>
 
-                    {/* Subtle Daily Workload Capacity Bar */}
+                    {/* Sleek Daily Capacity Meter */}
                     <div
-                      className="w-full h-[3px] rounded-full overflow-hidden mt-2"
+                      className="w-full h-[3px] rounded-full overflow-hidden mt-2.5"
                       style={{ backgroundColor: 'var(--border-subtle)' }}
                     >
                       <div
@@ -707,35 +733,44 @@ export function WeeklyPlanner(): React.JSX.Element {
                         style={{
                           width: `${loadRatio * 100}%`,
                           backgroundColor: isOverloaded ? 'var(--danger)' : 'var(--accent-coral)',
-                          opacity: plannedMinutes > 0 ? 0.85 : 0
+                          opacity: plannedMinutes > 0 ? 0.9 : 0
                         }}
                       />
                     </div>
                   </div>
 
-                  {/* Column Cards List */}
-                  <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-1.5">
+                  {/* Tray Cards Stack (Hugs Content, Scrolls Vertically When Full) */}
+                  <div className="flex-1 overflow-y-auto px-2.5 pb-2.5 space-y-2 min-h-0">
                     {/* External Google Calendar Events */}
                     {dayExternal.map((ev) => (
                       <button
                         key={ev.id}
                         type="button"
                         onClick={() => selectTask(ev.id)}
-                        className="w-full text-left px-2.5 py-2 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                        className="w-full text-left px-3 py-2 rounded-xl transition-colors cursor-pointer hover:brightness-95"
                         style={{
                           backgroundColor: 'var(--block-gcal-bg)',
                           border: '1px dashed var(--block-gcal-border)'
                         }}
                       >
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <Calendar size={10.5} style={{ color: 'var(--text-muted)' }} />
+                          <span
+                            className="text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            Calendar
+                          </span>
+                        </div>
                         <div
-                          className="text-[12px] font-medium truncate"
+                          className="text-[12.5px] font-semibold leading-snug"
                           style={{ color: 'var(--text-primary)' }}
                         >
                           {ev.title}
                         </div>
                         {ev.scheduled_start && (
                           <div
-                            className="text-[10.5px] tabular-nums mt-0.5"
+                            className="text-[11px] font-medium tabular-nums mt-1"
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             {formatTimeShort(ev.scheduled_start)} ·{' '}
@@ -745,12 +780,13 @@ export function WeeklyPlanner(): React.JSX.Element {
                       </button>
                     ))}
 
-                    {/* Local Task Cards */}
-                    {dayTasks.map((task) => (
+                    {/* Open Task Cards */}
+                    {openTasks.map((task) => (
                       <PlannerTaskCard
                         key={`${dateKey}-${task.id}`}
                         task={task}
                         dateKey={dateKey}
+                        hasNotes={taskIdsWithNotes.has(task.id)}
                         isSelected={selectedTaskId === task.id}
                         isDragging={dragState?.task.id === task.id}
                         onPointerDown={(e) => beginCardDrag(task, e)}
@@ -761,31 +797,67 @@ export function WeeklyPlanner(): React.JSX.Element {
                         onToggleDone={() => void toggleTaskStatus(task.id)}
                       />
                     ))}
-                  </div>
 
-                  {/* Inline Quick-Add at Bottom of Day Column */}
-                  <form
-                    onSubmit={(e) => handleDayQuickAdd(dateKey, e)}
-                    className="px-2 py-2 shrink-0"
-                    style={{ borderTop: '1px solid var(--border-subtle)' }}
-                  >
-                    <div
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-transparent focus-within:border-[var(--accent-coral)] transition-colors"
-                      style={{ backgroundColor: 'var(--bg-sidebar)' }}
-                    >
-                      <Plus size={12} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
-                      <input
-                        type="text"
-                        value={dayDrafts[dateKey] ?? ''}
-                        onChange={(e) =>
-                          setDayDrafts((prev) => ({ ...prev, [dateKey]: e.target.value }))
-                        }
-                        placeholder="Add task..."
-                        className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
-                        style={{ color: 'var(--text-primary)' }}
-                      />
-                    </div>
-                  </form>
+                    {/* Quiet Drop Target When Day Has No Open Items */}
+                    {!hasOpenItems && (
+                      <div
+                        className="rounded-xl border border-dashed px-3 py-5 text-center transition-colors"
+                        style={{
+                          borderColor: isDropHover ? 'var(--accent-coral)' : 'var(--border-strong)',
+                          backgroundColor: isDropHover ? 'var(--accent-coral-soft)' : 'transparent',
+                          color: isDropHover ? 'var(--accent-coral)' : 'var(--text-muted)'
+                        }}
+                      >
+                        <span className="text-[11.5px] font-medium">
+                          {isDropHover ? 'Drop to schedule here' : 'Drop tasks here'}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Collapsed Completed Section Toggle */}
+                    {doneTasks.length > 0 && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleDayDoneExpanded(dateKey)}
+                          className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11.5px] font-medium cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <ChevronRight
+                              size={12.5}
+                              className={`transition-transform duration-150 ${
+                                showDone ? 'rotate-90' : ''
+                              }`}
+                            />
+                            <CheckCircle2 size={11.5} />
+                            {doneTasks.length} completed
+                          </span>
+                        </button>
+
+                        {showDone && (
+                          <div className="mt-1.5 space-y-1.5">
+                            {doneTasks.map((task) => (
+                              <PlannerTaskCard
+                                key={`${dateKey}-${task.id}`}
+                                task={task}
+                                dateKey={dateKey}
+                                hasNotes={taskIdsWithNotes.has(task.id)}
+                                isSelected={selectedTaskId === task.id}
+                                isDragging={dragState?.task.id === task.id}
+                                onPointerDown={(e) => beginCardDrag(task, e)}
+                                onClick={() => {
+                                  if (suppressClickRef.current) return
+                                  selectTask(task.id)
+                                }}
+                                onToggleDone={() => void toggleTaskStatus(task.id)}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </section>
               )
             })}
@@ -793,29 +865,37 @@ export function WeeklyPlanner(): React.JSX.Element {
         </div>
       </div>
 
-      {/* Floating Pointer Drag Ghost */}
+      {/* Floating Tilted Trello Card Drag Ghost */}
       {dragState && (
         <div
-          className="fixed z-[70] pointer-events-none rounded-xl px-3 py-2 w-[220px] flex items-center justify-between gap-2"
+          className="fixed z-[70] pointer-events-none rounded-xl px-3 py-2.5 w-[256px] rotate-[1.5deg]"
           style={{
             left: dragState.pointerX + 12,
-            top: dragState.pointerY - 16,
-            backgroundColor: 'var(--bg-elevated)',
-            border: '1px solid var(--accent-coral)',
-            boxShadow: 'var(--shadow-ghost)'
+            top: dragState.pointerY - 18,
+            backgroundColor: 'var(--bg-popover)',
+            border: '1.5px solid var(--accent-coral)',
+            boxShadow: 'var(--shadow-modal)'
           }}
         >
-          <span className="text-xs font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-            {dragState.task.title}
-          </span>
-          {dragState.task.duration_min !== null && (
+          <div className="flex items-center justify-between gap-2">
             <span
-              className="text-[11px] font-medium tabular-nums shrink-0"
-              style={{ color: 'var(--text-secondary)' }}
+              className="text-[13px] font-semibold truncate"
+              style={{ color: 'var(--text-primary)' }}
             >
-              {formatDuration(dragState.task.duration_min)}
+              {dragState.task.title}
             </span>
-          )}
+            {dragState.task.duration_min !== null && (
+              <span
+                className="text-[11px] font-semibold tabular-nums shrink-0 px-1.5 py-0.5 rounded-md"
+                style={{
+                  backgroundColor: 'var(--accent-coral-soft)',
+                  color: 'var(--accent-coral)'
+                }}
+              >
+                {formatDuration(dragState.task.duration_min)}
+              </span>
+            )}
+          </div>
         </div>
       )}
     </main>
@@ -825,6 +905,8 @@ export function WeeklyPlanner(): React.JSX.Element {
 interface PlannerTaskCardProps {
   task: Task
   dateKey?: string
+  hasNotes: boolean
+  showDueDate?: boolean
   isSelected: boolean
   isDragging: boolean
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
@@ -835,6 +917,8 @@ interface PlannerTaskCardProps {
 function PlannerTaskCard({
   task,
   dateKey,
+  hasNotes,
+  showDueDate = false,
   isSelected,
   isDragging,
   onPointerDown,
@@ -843,21 +927,22 @@ function PlannerTaskCard({
 }: PlannerTaskCardProps): React.JSX.Element {
   const projects = useJotStore((s) => s.projects)
   const isDone = task.status === 'done'
-  const categoryColor = task.category
-    ? (CATEGORY_META[task.category]?.color ?? 'var(--text-muted)')
-    : null
+  const categoryMeta = task.category ? CATEGORY_META[task.category] : null
   const linkedProject = task.project_id
     ? (projects.find((p) => p.id === task.project_id) ?? null)
     : null
   const isMultiDay = isMultiDayTask(task)
   const spanInfo = dateKey ? getTaskSpanInfo(task, dateKey) : null
-  const hasMeta = Boolean(
-    task.duration_min ||
-    task.tag ||
-    task.category ||
-    linkedProject ||
-    isMultiDay ||
+  const doneSubtasks = task.subtasks.filter((st) => st.done).length
+  const totalSubtasks = task.subtasks.length
+
+  const hasTopLabels = Boolean(linkedProject || categoryMeta || task.tag || isMultiDay)
+  const hasFooter = Boolean(
     task.scheduled_start ||
+    task.duration_min !== null ||
+    (showDueDate && task.due_date) ||
+    hasNotes ||
+    totalSubtasks > 0 ||
     task.routine_id
   )
 
@@ -865,104 +950,153 @@ function PlannerTaskCard({
     <div
       onPointerDown={onPointerDown}
       onClick={onClick}
-      className="group relative rounded-xl px-2.5 py-2 transition-colors cursor-grab active:cursor-grabbing"
+      className="group relative rounded-xl px-3 py-2.5 transition-all duration-150 cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)] hover:-translate-y-[1px]"
       style={{
-        backgroundColor: isSelected ? 'var(--bg-elevated)' : 'var(--bg-sidebar)',
-        border: isSelected ? '1px solid var(--accent-coral)' : '1px solid var(--border-subtle)',
+        backgroundColor: 'var(--bg-popover)',
+        border: isSelected ? '1.5px solid var(--accent-coral)' : '1px solid var(--border-subtle)',
+        boxShadow: isDone ? 'none' : '0 1px 2px rgba(0, 0, 0, 0.07), 0 1px 1px rgba(0, 0, 0, 0.03)',
         opacity: isDragging ? 0.35 : isDone ? 0.65 : 1
       }}
     >
-      <div className="flex items-start gap-2">
+      {/* Top Trello Colored Label Pills */}
+      {hasTopLabels && (
+        <div className="flex flex-wrap items-center gap-1.5 mb-2">
+          {linkedProject && (
+            <span
+              className="inline-flex items-center px-2 py-[2px] rounded-[5px] text-[10.5px] font-bold tracking-[0.01em] max-w-[140px] truncate"
+              style={{
+                backgroundColor: linkedProject.color,
+                color: '#ffffff'
+              }}
+            >
+              {linkedProject.name}
+            </span>
+          )}
+
+          {categoryMeta && (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-[2px] rounded-[5px] text-[10.5px] font-semibold"
+              style={{
+                backgroundColor: `color-mix(in srgb, ${categoryMeta.color} 16%, transparent)`,
+                color: categoryMeta.color
+              }}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: categoryMeta.color }}
+              />
+              {categoryMeta.shortLabel}
+            </span>
+          )}
+
+          {isMultiDay && task.due_date && task.end_date && (
+            <span
+              title={formatDateSpan(task.due_date, task.end_date)}
+              className="inline-flex items-center px-2 py-[2px] rounded-[5px] text-[10.5px] font-semibold tabular-nums"
+              style={{
+                backgroundColor: 'var(--accent-coral-soft)',
+                color: 'var(--accent-coral)'
+              }}
+            >
+              {spanInfo
+                ? `Day ${spanInfo.dayIndex}/${spanInfo.totalDays}`
+                : formatDateSpan(task.due_date, task.end_date)}
+            </span>
+          )}
+
+          {task.tag && (
+            <span
+              className="inline-flex items-center px-1.5 py-[2px] rounded-[5px] text-[10.5px] font-medium max-w-[110px] truncate"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-secondary)'
+              }}
+            >
+              #{task.tag}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Card Body: Checkbox + Crisp Title */}
+      <div className="flex items-start gap-2.5">
         <div className="mt-[2px]">
           <TaskCheckbox checked={isDone} onToggle={onToggleDone} size="sm" />
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-[12.5px] font-medium leading-snug">
-            <HandDrawnStrike text={task.title} checked={isDone} />
+        <div className="flex-1 min-w-0 text-[13.5px] font-medium leading-[1.38] break-words">
+          <HandDrawnStrike text={task.title} checked={isDone} />
+        </div>
+      </div>
+
+      {/* Card Footer: Time / Duration on Left, Trello Utility Icons on Right */}
+      {hasFooter && (
+        <div className="flex items-center justify-between gap-2 mt-2.5 pl-[24px]">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {showDueDate && task.due_date && (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold tabular-nums"
+                style={{
+                  backgroundColor: 'var(--danger-soft)',
+                  color: 'var(--danger)'
+                }}
+              >
+                <Calendar size={10} />
+                {formatHumanDate(task.due_date)}
+              </span>
+            )}
+
+            {task.scheduled_start && (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold tabular-nums"
+                style={{
+                  backgroundColor: 'var(--accent-coral-soft)',
+                  color: 'var(--accent-coral)'
+                }}
+              >
+                <Clock size={10} />
+                {formatTimeShort(task.scheduled_start)}
+              </span>
+            )}
+
+            {task.duration_min !== null && (
+              <span
+                className="inline-flex items-center text-[11px] font-medium tabular-nums"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {formatDuration(task.duration_min)}
+              </span>
+            )}
           </div>
 
-          {hasMeta && (
-            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-              {task.duration_min !== null && (
-                <span
-                  className="text-[10.5px] font-medium tabular-nums"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {formatDuration(task.duration_min)}
-                </span>
-              )}
+          <div className="flex items-center gap-2 shrink-0" style={{ color: 'var(--text-muted)' }}>
+            {hasNotes && (
+              <span title="Has notes" className="inline-flex items-center">
+                <AlignLeft size={11.5} />
+              </span>
+            )}
 
-              {(task.tag || task.category) && (
-                <span
-                  className="inline-flex items-center gap-1 text-[10.5px]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {categoryColor && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: categoryColor }}
-                    />
-                  )}
-                  {task.tag ? `#${task.tag}` : CATEGORY_META[task.category!].shortLabel}
-                </span>
-              )}
+            {totalSubtasks > 0 && (
+              <span
+                title="Sub-tasks"
+                className="inline-flex items-center gap-1 text-[10.5px] font-medium tabular-nums"
+                style={{
+                  color:
+                    doneSubtasks === totalSubtasks ? 'var(--accent-coral)' : 'var(--text-muted)'
+                }}
+              >
+                <CheckSquare size={11} />
+                {doneSubtasks}/{totalSubtasks}
+              </span>
+            )}
 
-              {linkedProject && (
-                <span
-                  className="inline-flex items-center gap-1 text-[10.5px] max-w-[110px]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: linkedProject.color }}
-                  />
-                  <span className="truncate">{linkedProject.name}</span>
-                </span>
-              )}
-
-              {isMultiDay && task.due_date && task.end_date && (
-                <span
-                  title={formatDateSpan(task.due_date, task.end_date)}
-                  className="text-[10px] font-semibold tabular-nums px-1.5 py-0.25 rounded"
-                  style={{
-                    backgroundColor: 'var(--accent-coral-soft)',
-                    color: 'var(--accent-coral)'
-                  }}
-                >
-                  {spanInfo
-                    ? `Day ${spanInfo.dayIndex}/${spanInfo.totalDays}`
-                    : formatDateSpan(task.due_date, task.end_date)}
-                </span>
-              )}
-
-              {task.scheduled_start && (
-                <span
-                  className="text-[10.5px] font-medium tabular-nums px-1 py-0.25 rounded"
-                  style={{
-                    backgroundColor: 'var(--accent-coral-soft)',
-                    color: 'var(--accent-coral)'
-                  }}
-                >
-                  {formatTimeShort(task.scheduled_start)}
-                </span>
-              )}
-
-              {task.routine_id && (
-                <span title="Repeating routine" style={{ color: 'var(--text-muted)' }}>
-                  <Repeat size={10} strokeWidth={2.1} />
-                </span>
-              )}
-            </div>
-          )}
+            {task.routine_id && (
+              <span title="Repeating routine" className="inline-flex items-center">
+                <Repeat size={11} strokeWidth={2.1} />
+              </span>
+            )}
+          </div>
         </div>
-
-        <span
-          className="opacity-0 group-hover:opacity-60 transition-opacity shrink-0 mt-0.5"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          <GripVertical size={12} />
-        </span>
-      </div>
+      )}
     </div>
   )
 }
