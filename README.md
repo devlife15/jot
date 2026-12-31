@@ -1,6 +1,12 @@
-# Jot
+<div align="center">
+  <img src="./resources/icon.png" alt="Jot icon" width="72" />
+  <h1>Jot</h1>
+  <p>A fast, personal, local-first desktop app for tasks, time-blocking, and Markdown notes.</p>
+</div>
 
-A fast, personal, local-first desktop app for tasks, time-blocking, and Markdown notes.
+<p align="center">
+  <img src="./resources/jot_product.PNG" alt="Jot workspace" width="100%" />
+</p>
 
 ## What it is
 
